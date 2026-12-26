@@ -3,7 +3,7 @@ import * as C from './core.js';
 import { CLIENT_ID } from './config.js';
 import * as S from './scan.js';
 import { sync, connect, disconnect, linked, syncReady } from './sync.js';
-const APP_VERSION = '1.0';
+const APP_VERSION = '1.1';
 const GOOGLE = !!CLIENT_ID;
 const KEY = 'lb_budget_v1', KEY_UNDO = 'lb_before_restore', KEY_BAD = 'lb_unreadable', KEY_STEPS = 'lb_steps_hidden';
 const $ = s => document.querySelector(s), m = C.money;
@@ -79,6 +79,7 @@ function render() {
   const setup = !example && !started();
   document.querySelectorAll('#tabs [data-tab]').forEach(b => b.dataset.tab === tab ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
   $('#tabs').hidden = setup || !!blocked; $('#title').textContent = setup ? 'Lamplight Budget' : TITLES[tab]; $('#subtitle').textContent = setup ? '' : day(today);
+  arm();
   if (blocked) { $('#main').innerHTML = `<div class="card pad"><p>${blocked}</p></div>`; return; }
   if (setup) { $('#main').innerHTML = welcome(); return; }
   C.rollForward(st, today);
@@ -87,10 +88,10 @@ function render() {
 function welcome() {
   const bad = store.get(KEY_BAD) ? '<p class="bad">The saved budget on this phone couldn’t be read. If you have a backup file, restore it below.</p>' : '';
   return `<div class="hello"><img src="icons/icon-192.png" alt=""><h2>Know what’s left from every paycheck</h2><p class="muted">Plan your bills, spending, savings and debts one paycheck at a time. No account, no ads. Private to you.</p>${bad}</div>
-    ${btn('paynew', 'Start my budget')}${btn('example', 'See an example first', 'ghost')}${GOOGLE ? btn('google', 'Open my family’s shared budget', 'ghost') : ''}${btn('restore', 'Restore a backup file', 'ghost')}`;
+    ${btn('paynew', 'Start my budget')}${btn('lamplight', 'Bring in from Lamplight', 'ghost')}${btn('example', 'See an example first', 'ghost')}${GOOGLE ? btn('google', 'Open my family’s shared budget', 'ghost') : ''}${btn('restore', 'Restore a backup file', 'ghost')}`;
 }
 function banner() {
-  if (example) return `<div class="banner"><span>This is an example with made-up numbers.</span><button data-act="endexample">Start mine</button></div>`;
+  if (example) return `<div class="banner stay"><span>Example, with made-up numbers</span><button data-act="endexample">Exit</button></div>`;
   if (linked()) return syncReady() ? '' : `<div class="banner"><span>Sign in again to keep your budget backed up and shared.</span><button data-act="google">Sign in</button></div>`;
   if (C.daysBetween(st.lastBackup || st.created, today) >= 30) return `<div class="banner"><span>${st.lastBackup ? 'It’s been a month since your last backup.' : 'Your budget is only on this phone. Save a backup file.'}</span><button data-act="backup">Back up</button></div>`;
   return '';
@@ -181,7 +182,7 @@ function reportScreen() {
   const r = repFor(repMonth), before = repFor(repMonth - 1), line = (l, v, c = '') => `<div class="row"><b>${l}</b><span class="num ${c}">${m(v)}</span></div>`;
   return `<div class="period"><button data-act="month" data-id="-1" aria-label="Month before" ${r.from <= r.first && !r.spends.length && !r.bills.length ? 'disabled' : ''}><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button><div aria-live="polite"><b>${monthName(r.from)}</b></div><button data-act="month" data-id="1" aria-label="Next month" ${repMonth >= 0 ? 'disabled' : ''}><svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></button></div>
     <div class="card">${line('Money in', r.income)}${line('Bills', r.bills.length ? sum(r.bills, b => b.amount || 0) : 0)}${line('Spending', r.spent)}${r.saved ? line('Savings', r.saved) : ''}${r.debt ? line('Extra on debt', r.debt) : ''}<div class="row"><b>${r.net < 0 ? 'More out than in' : 'Left over'}</b><span class="num ${r.net < 0 ? 'bad' : 'good'}">${m(Math.abs(r.net))}</span></div></div>
-    ${bars(r.cats, before)}${heading('Print or save')}${btn('print', 'Print this month’s expense sheet', 'ghost')}${btn('printblank', 'Print a blank sheet to fill in by hand', 'ghost')}${btn('csv', 'Save as a spreadsheet file', 'ghost')}`;
+    ${r.from < r.first ? `<p class="pad small muted">This budget started ${day(r.first)}, so pay from before then isn’t counted here.</p>` : ''}${bars(r.cats, before)}${heading('Print or save')}${btn('print', 'Print this month’s expense sheet', 'ghost')}${btn('printblank', 'Print a blank sheet to fill in by hand', 'ghost')}${btn('csv', 'Save as a spreadsheet file', 'ghost')}`;
 }
 function goalsScreen() {
   let h = heading('Savings') + (st.goals.length ? `<div class="card">${st.goals.map(g => {
@@ -199,21 +200,30 @@ function goalsScreen() {
 }
 
 /* ===== Sheets and form fields ===== */
-let sheet = null, guard = !!history.state?.lb, back = null;
+let sheet = null, back = null, opened = '';
+/* The phone's Back button steps out one level at a time: a form, then a screen, then the example, then the app. */
+let depth = history.state?.lb || 0;
+const levels = () => (example ? 1 : 0) + (tab !== 'plan' || at ? 1 : 0) + (sheet ? 1 : 0);
+function arm() { while (depth < levels()) history.pushState({ lb: ++depth }, ''); }
 function openSheet(o) {
   if (!sheet) { const d = document.activeElement?.dataset || {}; back = d.act ? `[data-act="${d.act}"]${d.id ? `[data-id="${d.id}"]` : ''}` : ''; }
   sheet = o; $('#toast').classList.remove('on');
   $('#layers').innerHTML = `<div class="layer"><form class="sheet" role="dialog" aria-modal="true" aria-labelledby="sh" novalidate autocomplete="off"><header><h2 id="sh" tabindex="-1">${o.title}</h2><button type="button" data-act="close">${o.save ? 'Cancel' : 'Close'}</button></header><div class="body">${o.body}<p class="err" role="alert"></p>${o.save ? `<button class="btn">${o.save}</button>` : ''}${o.after || ''}</div></form></div>`;
   $('#app').inert = $('#tabs').inert = true; document.body.style.overflow = 'hidden';
-  if (!guard) { history.pushState({ lb: 1 }, ''); guard = true; }      // the phone's Back button closes the sheet
+  arm();
   sync2(); (o.focus && $(`.sheet [name="${o.focus}"]`) || $('#sh')).focus();
+  opened = JSON.stringify(vals());
 }
 function closeSheet() {
   if (!sheet) return; sheet = null; $('#layers').innerHTML = ''; $('#app').inert = $('#tabs').inert = false; document.body.style.overflow = '';
   setTimeout(() => { if (!sheet && back) $(back)?.focus({ preventScroll: true }); });       // after the screen is redrawn
   if (updateReady) location.reload(); else if (linked()) setTimeout(() => { if (!sheet) render(); });
 }
-window.addEventListener('popstate', () => { guard = false; if (sheet) closeSheet(); else if (tab !== 'plan' || at) { tab = 'plan'; at = 0; render(); } else history.back(); });
+window.addEventListener('popstate', e => {
+  depth = e.state?.lb || 0; let moved = false;
+  while (levels() > depth) { moved = true; if (sheet) closeSheet(); else if (tab !== 'plan' || at) { tab = 'plan'; at = 0; render(); } else { acts.endexample(); break; } }
+  if (!moved) history.back();              // that level was already closed on screen
+});
 const hint = h => h ? `<span class="hint">${h}</span>` : '';
 const F = {
   amt: (n, l, v, h) => `<label class="f"><span class="lbl">${l}</span><input class="in amt" name="${n}" inputmode="decimal" placeholder="$0" maxlength="12" value="${v == null ? '' : (v / 100).toFixed(v % 100 ? 2 : 0)}">${hint(h)}</label>`,
@@ -299,6 +309,18 @@ const acts = {
 
   settings: () => openSheet({ title: 'Settings', body: settings() }),
   backup, restore,
+  lamplight: () => {
+    openSheet({ title: 'Bring in from Lamplight', save: 'Look it over', body: `<ol class="how"><li>Open Lamplight on this phone and go to <b>Bills</b>.</li><li>Tap <b>Copy to Budget</b> at the bottom.</li><li>Come back here and paste it.</li></ol>${btn('paste', 'Paste', 'ghost')}<label class="f" style="margin-top:1rem"><span class="lbl">Or press and hold here to paste</span><textarea class="in" name="code" rows="3" autocapitalize="off" spellcheck="false"></textarea></label><p class="muted small">Your bills and pay are copied. Lamplight keeps its own, and nothing there changes.</p>`,
+      submit: v => {
+        let got; try { got = C.fromLamplight(example ? C.blank(today) : st, C.readLamplight(v.code), today); }
+        catch (e) { throw new Error(e.message === 'damaged' ? 'Part of the copy is missing. Go back to Lamplight and tap Copy to Budget again.' : 'That isn’t a copy from Lamplight. In Lamplight, go to Bills and tap Copy to Budget.'); }
+        const n = got.count, due = got.st.bills.filter(b => !b.paid && !st.bills.some(x => x.id === b.id)).sort((a, b) => a.due.localeCompare(b.due));
+        if (!n.pay && !n.due && !n.paid) throw new Error('Everything in that copy is already here.');
+        openSheet({ title: 'Here’s what I found', save: 'Bring it in', body: `<p><b>${plural(n.pay, 'paycheck')}, ${plural(n.due, 'bill')} to pay</b> and ${plural(n.paid, 'paid bill')} for your history.</p>${n.weeks ? '<p class="bad">You set a special total for a week when two checks came in. Enter what each check really was under Money in.</p>' : ''}<div class="card">${got.st.paychecks.filter(p => !st.paychecks.some(x => x.id === p.id)).map(p => `<div class="row"><b>${esc(p.name)}’s pay</b><span class="num">${m(p.amount)}</span></div>`).join('')}${due.map(b => `<div class="row"><span><b>${esc(b.name)}</b><small>Due ${day(b.due)}</small></span><span class="num">${b.amount == null ? 'Amount?' : m(b.amount)}</span></div>`).join('')}</div><br>`,
+          submit: () => { if (!example && started()) store.set(KEY_UNDO, JSON.stringify(st)); example = false; st = got.st; tab = 'plan'; at = 0; done('Your Lamplight bills are in.'); } });
+      } });
+  },
+  paste: async () => { try { $('.sheet [name=code]').value = await navigator.clipboard.readText(); $('.sheet .err').textContent = ''; } catch { $('.sheet .err').textContent = 'Your phone didn’t allow that. Press and hold in the box, then tap Paste.'; } },
   unrestore: () => { const raw = store.get(KEY_UNDO); if (!raw) return; try { st = C.clean(JSON.parse(raw), today); } catch { toast('That copy couldn’t be read.'); return; } store.del(KEY_UNDO); example = false; done('Your earlier budget is back.'); },
   erase: e => { if (!sure(e, linked() ? 'Tap again to erase it from this phone. The copy in Google Drive stays' : 'Tap again to erase the whole budget from this phone')) return; [KEY, KEY_UNDO, KEY_BAD, KEY_STEPS].forEach(k => store.del(k)); disconnect(); example = false; st = C.blank(today); tab = 'plan'; at = 0; closeSheet(); render(); toast('Erased.'); },
 };
@@ -479,7 +501,7 @@ function debtForm(d) {
 function settings() {
   const how = p => ({ weekly: 'Every ' + DAYS[p.dow], gig: 'No set payday', biweekly: 'Every other ' + (p.next ? DAYS[C.dowOf(p.next)] : 'week'), twice: 'Twice a month', monthly: 'Once a month' })[p.freq] + (p.varies ? ' · changes' : '');
   return `${heading('Pay')}${st.paychecks.length ? `<div class="card">${st.paychecks.map(p => `<button class="row" data-act="pay" data-id="${p.id}"><span><b>${esc(p.name)}</b><small>${how(p)}</small></span><span class="num">${m(p.amount)}</span></button>`).join('')}</div>` : ''}${btn('paynew', 'Add pay', 'ghost')}
-    ${GOOGLE && !example ? googleCard() : ''}${heading('Backup file')}<p class="muted small">${linked() ? 'An extra copy you keep yourself.' : 'Your budget is only on this phone.'} A backup file lets you get it back if the phone is lost, or move it to a new one. Keep the file private; it has your amounts in it.${st.lastBackup ? ` Last backup: ${md(st.lastBackup)}.` : ''}</p>${example ? '' : btn('backup', 'Save a backup file', 'ghost')}${btn('restore', 'Restore from a backup', 'ghost')}${store.get(KEY_UNDO) ? btn('unrestore', 'Undo the last restore', 'ghost') : ''}
+    ${GOOGLE && !example ? googleCard() : ''}${heading('Backup file')}<p class="muted small">${linked() ? 'An extra copy you keep yourself.' : 'Your budget is only on this phone.'} A backup file lets you get it back if the phone is lost, or move it to a new one. Keep the file private; it has your amounts in it.${st.lastBackup ? ` Last backup: ${md(st.lastBackup)}.` : ''}</p>${example ? '' : btn('backup', 'Save a backup file', 'ghost')}${btn('restore', 'Restore from a backup', 'ghost')}${btn('lamplight', 'Bring in from Lamplight', 'ghost')}${store.get(KEY_UNDO) ? btn('unrestore', 'Undo the last restore', 'ghost') : ''}
     ${heading('About')}<p class="muted small">Lamplight Budget ${APP_VERSION}. No ads or tracking, and it doesn’t connect to your bank. Your budget goes nowhere except your own Google Drive, and only if you sign in. <a href="privacy.html">Privacy</a></p><p class="muted small">To put it on your home screen: on iPhone, tap Share, then Add to Home Screen. On Android, open the browser menu, then Add to Home screen.</p>${sureBtn('erase', 'Erase everything', '')}`;
 }
 function googleCard() {
@@ -540,7 +562,7 @@ document.addEventListener('click', e => {
 document.addEventListener('input', () => { if (sheet) sync2(); });
 document.addEventListener('submit', e => { e.preventDefault(); if (!sheet?.submit) return; try { sheet.submit(vals()); } catch (x) { const p = $('.sheet .err'); if (!p) throw x; p.textContent = x.message; p.scrollIntoView({ block: 'nearest' }); } });
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && sheet) closeSheet(); });
-document.addEventListener('pointerdown', e => { if (e.target.classList?.contains('layer') && !sheet?.save) { e.preventDefault(); closeSheet(); } });
+document.addEventListener('pointerdown', e => { if (!e.target.classList?.contains('layer') || !sheet) return; e.preventDefault(); if (!sheet.save || JSON.stringify(vals()) === opened) closeSheet(); else $('.sheet .err').textContent = 'Not saved yet. Tap Save, or Cancel to leave it.', $('.sheet .err').scrollIntoView({ block: 'nearest' }); });
 
 /* ===== Staying current ===== */
 document.addEventListener('visibilitychange', () => { if (document.hidden) { if (linked()) syncNow(); return; } if (sheet) return; syncNow(); const t = C.localToday(); if (t !== today) { today = t; at = 0; render(); save(); } });

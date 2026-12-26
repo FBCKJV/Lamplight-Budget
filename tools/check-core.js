@@ -164,6 +164,14 @@ check('two phones: changes on each are both kept, the same bill paid on both cou
   const m = C.merge(base, a, b, t); assert.equal(m.spends.length, base.spends.length + 2); assert.equal(m.bills.length, base.bills.length + 1); assert.equal(m.glog.length, base.glog.length + 1);
   assert.deepEqual([m.goals.length, m.goals[0].target, m.goals[0].name, m.debts.length], [1, 5, 'New name', 2]); assert.deepEqual(C.merge(b, m, b, t), m); assert.deepEqual(C.merge(base, base, m, t), m);
 });
+check('bringing in from Lamplight: dollars to cents, the 31st, changing amounts, one special week, twice adds nothing', () => {
+  const t = '2026-12-26', d = { bills: [{ id: 'a-1', name: 'Rent’s', amount: 900.1, due: '2027-02-28', every: 'm1', grace: '15', payOn: '2027-02-28' }, { id: 'a0', name: 'Rent’s', amount: 900.1, due: '2026-12-31', paid: true, paidOn: '2026-12-24', every: 'm1' }, { id: 'b', name: 'Water', amount: null, due: '2027-01-04', repeats: true, payOn: '2027-01-08' }, { id: 'c', name: '', due: '2027-01-01' }, { id: 'd', name: 'x', due: 'nope' }],
+    pay: { paydays: [{ name: 'Dad', freq: 'biweekly', next: '2027-01-01', amount: 1450 }, { name: 'Mom', freq: 'biweekly', next: '2027-01-08', amount: 980.55 }], overrides: { '2027-01-01': 1500 } } };
+  const code = 'copied: LAMPLIGHT1.' + Buffer.from(JSON.stringify(d)).toString('base64'), { st, count } = C.fromLamplight(C.blank(t), C.readLamplight(code), t); assert.deepEqual(count, { pay: 2, due: 2, paid: 1, weeks: 0 });
+  const [r, , w] = st.bills; assert.deepEqual([r.amount, r.day, r.grace, r.payOn, r.varies, w.amount, w.varies, w.every, w.payOn], [90010, 31, 15, '', false, null, true, 'm1', '2027-01-08']);
+  assert.deepEqual([plan(st, 0, t).income, plan(st, 1, t).income, plan(st, 2, t).income], [98055, 150000, 98055]); const again = C.fromLamplight(st, d, t); assert.deepEqual(again.count, { pay: 0, due: 0, paid: 0, weeks: 0 }); assert.deepEqual(again.st, st);
+  assert.throws(() => C.readLamplight('hello'), /not-ours/); assert.throws(() => C.readLamplight(code.slice(0, 80)), /damaged/);
+});
 check('example budget makes sense on any day of the year', () => {
   for (let i = 0; i < 366; i++) { const d = C.addDays('2028-01-01', i), s = C.sample(d); assert.deepEqual(C.clean(JSON.parse(JSON.stringify(s)), d), s); for (let k = 0; k < 7; k++) assert(Number.isInteger(plan(s, k, d).left)); assert(C.payoff(C.openDebts(s), 6000, 'small').ok); }
 });

@@ -10,6 +10,7 @@ person's own Google Drive if they sign in. A family shares one budget by signing
 - **Spending**: set aside an amount (or a percent, for giving) from each check, tap **Spent** when you buy something, see what's left. Or just track a category. The month report shows where it went and prints as an expense sheet (or a blank one to fill in by hand).
 - **Scan**: a photo or screenshot of a bill, receipt, pay stub or payment confirmation. It's read on the phone and checked by the person before saving.
 - **Goals**: savings goals with a finish date, and debts with a payoff plan.
+- **Bring in from Lamplight**: in Lamplight's Bills tab tap **Copy to Budget**, then paste it here. Doing it again adds only what's new.
 - **Settings**: paychecks, backup file, restore, erase.
 
 It works with no signal once it has been opened one time.

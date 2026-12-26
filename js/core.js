@@ -187,7 +187,7 @@ export function payBill(st, id, today, amount) {
     st.dlog.push({ id: tie(b.id, 'p', b.due), debt: debt.id, date: today, amount: b.amount, interest: Math.round(Math.max(0, bal) * rate), bill: b.id });
   }
   const due = b.every && nextDue(b.due, b.every, b.day), next = due && tie(b.id, 'n', due);
-  if (due && !st.bills.some(x => x.from === b.id || x.id === next) && !(debt && balance(st, debt) <= 0))
+  if (due && !st.bills.some(x => x.from === b.id || x.id === next || (x.name === b.name && x.due === due)) && !(debt && balance(st, debt) <= 0))
     st.bills.push({ ...b, id: next, due, payOn: '', paid: false, paidOn: '', amount: b.varies ? null : b.amount, from: b.id, edited: false });
   return b;
 }
@@ -354,6 +354,43 @@ export function merge(base, mine, theirs, today) {
   }
   out.periods.sort((a, b) => a.start.localeCompare(b.start)).forEach((p, i, l) => { if (l[i + 1]) p.end = l[i + 1].start; });
   return clean(JSON.parse(JSON.stringify(out)), today);
+}
+
+/* ---------- Bringing bills and pay in from Lamplight ----------
+   Lamplight's "Copy to Budget" button makes 'LAMPLIGHT1.' plus base64 of { bills, pay } in its own shape
+   (amounts in dollars). Doing it again only adds what isn't here yet. */
+export function readLamplight(code) {
+  const x = /LAMPLIGHT1\.([A-Za-z0-9+/=_-]+)/.exec(String(code).replace(/\s+/g, '')); if (!x) throw new Error('not-ours');
+  try { const d = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(x[1].replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0)))); if (!Array.isArray(d.bills)) throw 0; return d; }
+  catch { throw new Error('damaged'); }
+}
+export function fromLamplight(old, data, today) {
+  const st = JSON.parse(JSON.stringify(old)), count = { pay: 0, due: 0, paid: 0, weeks: 0 }, c = v => Math.round(Number(v) * 100), low = v => String(v || '').trim().toLowerCase();
+  const list = data.bills.filter(b => b && b.name && isDate(b.due)), known = v => v !== null && v !== undefined && v !== '' && Number.isFinite(Number(v));
+  for (const b of list) {
+    const id = 'lm' + String(b.id || b.name + b.due).replace(/[^a-z0-9]/gi, '').slice(0, 24);
+    if (st.bills.some(x => x.id === id || (low(x.name) === low(b.name) && x.due === b.due))) continue;
+    const mates = list.filter(x => low(x.name) === low(b.name)), every = /^[wm][1-9]\d?$/.test(b.every) ? b.every : b.repeats ? 'm1' : '', d = Number(b.due.slice(8));
+    const varies = mates.some(x => !known(x.amount)) || new Set(mates.map(x => Number(x.amount))).size > 1;
+    // Due on a short month's last day: the other months show which day it's really due
+    const day = addDays(b.due, 1).slice(8) === '01' ? Math.max(d, ...mates.map(x => Number(x.due.slice(8)))) : d;
+    st.bills.push({ id, name: b.name, amount: known(b.amount) ? c(b.amount) : null, due: b.due, payOn: !b.paid && isDate(b.payOn) && b.payOn !== b.due ? b.payOn : '', grace: Number(b.grace) || 0, every, day, varies: !!every && varies, autopay: !!b.autopay, note: '',
+      paid: !!b.paid, paidOn: b.paid ? (isDate(b.paidOn) ? b.paidOn : b.due) : '', debt: '', from: '', edited: true });
+    count[b.paid ? 'paid' : 'due']++;
+  }
+  const pay = data.pay || {}, days = Array.isArray(pay.paydays) ? pay.paydays : [];
+  days.forEach((p, i) => {
+    const freq = p.freq || 'weekly'; if (st.paychecks.some(x => low(x.name) === low(p.name)) || (freq === 'biweekly' && !isDate(p.next))) return;
+    st.paychecks.push({ id: 'lp' + (i + 1) + low(p.name).replace(/[^a-z0-9]/g, '').slice(0, 12), name: p.name || 'Paycheck', amount: c(p.amount || 0) || 0, varies: false, freq, dow: Number(p.dow ?? 5), next: p.next || '', days: p.days || [15, 31], day: p.day || 1 }); count.pay++;
+  });
+  // A week with its own total: when only one check lands in it, that's what the check came to
+  for (const [s, total] of Object.entries(pay.overrides || {})) {
+    if (!isDate(s) || !known(total) || addDays(s, 7) <= today) continue;
+    const hits = st.paychecks.flatMap(p => p.freq === 'gig' ? [] : payDates(p, s, addDays(s, 7)).map(on => ({ p, on })));
+    if (hits.length !== 1) { count.weeks++; continue; }
+    const { p, on } = hits[0]; if (!st.income.some(i => i.pay === p.id && i.on === on)) st.income.push({ id: tie(p.id, 'i', on), pay: p.id, on, name: p.name, amount: c(total), date: on });
+  }
+  const out = clean(st, today); replan(out, today); return { st: out, count };
 }
 
 /* ---------- Saved data ---------- */
