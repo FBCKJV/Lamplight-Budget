@@ -4,9 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Lamplight Budget</title>
-<meta name="description" content="A paycheck-to-paycheck budget for bills, spending, savings and debts. Everything stays on your phone.">
-<!-- Nothing may load from, or be sent to, any other address -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; form-action 'none'; base-uri 'none'">
+<meta name="description" content="A paycheck-to-paycheck budget for bills, spending, savings and debts. Private: on your phone, and in your own Google Drive if you choose.">
+<!-- Nothing may load from, or be sent to, any other address except the person's own Google Drive, if they turn that on -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' data: https://www.googleapis.com; form-action 'none'; base-uri 'none'">
 <meta name="theme-color" content="#1D2B3A">
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icons/icon-192.png">
@@ -31,6 +31,7 @@
   <button data-tab="goals"><svg viewBox="0 0 24 24"><path d="M5 21V4M5 4h13l-3 4 3 4H5"/></svg>Goals</button>
 </nav>
 <div id="layers"></div>
+<div id="print"></div>
 <div id="toast" role="status" aria-live="polite"></div>
 <noscript>Lamplight Budget needs JavaScript turned on.</noscript>
 <script type="module" src="js/app.js"></script>

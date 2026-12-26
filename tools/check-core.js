@@ -79,7 +79,7 @@ check('what is left: income − bills − spending − savings − debt', () => 
   const s = make('2026-01-02', { paychecks: [pc({})], bills: [bill({ due: '2026-01-05', amount: 30000 })], envelopes: [{ id: 'e', name: 'E', amount: 12000, pct: null }, { id: 'g', name: 'Giving', amount: 0, pct: 10 }],
     goals: [{ id: 'v', name: 'V', target: 50000, start: 0, per: 5000, by: '' }], debts: [{ id: 'd', name: 'D', start: 9000, rate: 0 }], debtExtra: 4000 });
   C.replan(s, '2026-01-02'); assert.equal(plan(s, 0, '2026-01-02').left, 100000 - 30000 - 12000 - 10000 - 5000 - 4000);
-  C.current(s).got = 80000; C.replan(s, '2026-01-02'); assert.equal(plan(s, 0, '2026-01-02').left, 80000 - 30000 - 12000 - 8000 - 5000 - 4000);
+  C.putIncome(s, '2026-01-02', { pay: s.paychecks[0].id, on: '2026-01-02', name: 'Pay', amount: 80000, date: '2026-01-02' }); assert.equal(plan(s, 0, '2026-01-02').left, 80000 - 30000 - 12000 - 8000 - 5000 - 4000);
   const before = plan(s, 0, '2026-01-02').left; C.setAside(s, 'v', 5000, '2026-01-02'); C.setAside(s, 'debt', 4000, '2026-01-02'); C.payBill(s, s.bills[0].id, '2026-01-02');
   assert.equal(plan(s, 0, '2026-01-02').left, before, 'ticking things off must not change what is left');
   assert.equal(C.saved(s, s.goals[0]), 5000); assert.equal(C.balance(s, s.debts[0]), 5000); C.undoAside(s, 'v'); assert.equal(C.saved(s, s.goals[0]), 0);
@@ -120,6 +120,50 @@ check('backup: comes back the same; damage and tampering are cleaned; newer file
   assert.equal(bad.bills.length, 1); assert.equal(bad.bills[0].grace, 60); assert.equal(bad.spends.length, 0); assert.equal(bad.periods.length, 0);
   assert.throws(() => C.clean({ app: 'other', v: 1 }), /not-ours/); assert.throws(() => C.clean({ ...t, v: 99 }), /newer/);
 });
+check('a check that changes: safe guess until the real one is entered, then giving follows it', () => {
+  const s = make('2026-01-02', { paychecks: [pc({ varies: true, amount: 60000 })], envelopes: [{ id: 'g', name: 'Giving', amount: 0, pct: 10 }] }), id = s.paychecks[0].id;
+  assert.equal(plan(s, 0, '2026-01-02').left, 54000); const e = { pay: id, on: '2026-01-02', name: 'Pay', amount: 90000, date: '2026-01-02' }; C.putIncome(s, '2026-01-02', e); assert.equal(plan(s, 0, '2026-01-02').left, 81000);
+  C.putIncome(s, '2026-01-02', { ...e, amount: 70000 }); assert.equal(s.income.length, 1); assert.equal(plan(s, 0, '2026-01-02').income, 70000); assert.equal(plan(s, 1, '2026-01-02').income, 60000);
+  C.rollForward(s, '2026-01-10'); C.putIncome(s, '2026-01-10', { ...e, amount: 80000 }); assert.equal(s.periods[0].fills.g, 8000, 'entered late'); assert.equal(C.recIncome(s, s.periods[0]).total, 80000);
+  C.dropIncome(s, '2026-01-10', s.income[0].id); assert.equal(C.recIncome(s, s.periods[0]).total, 60000);
+});
+check('gig pay: slow-week guess, real money as it comes, past weeks count only what came', () => {
+  const s = make('2026-01-07', { paychecks: [pc({ freq: 'gig', dow: 1, amount: 40000 })] }), id = s.paychecks[0].id, add = (amount, date, today) => C.putIncome(s, today, { pay: id, name: 'Rides', amount, date });
+  assert.deepEqual([C.current(s).start, plan(s, 0, '2026-01-07').income], ['2026-01-05', 40000]); add(15000, '2026-01-07', '2026-01-07'); assert.equal(plan(s, 0, '2026-01-07').income, 40000);
+  add(33000, '2026-01-08', '2026-01-08'); assert.equal(plan(s, 0, '2026-01-08').income, 48000); assert.equal(plan(s, 1, '2026-01-08').income, 40000);
+  C.rollForward(s, '2026-01-20'); assert.deepEqual(s.periods.slice(0, 2).map(r => C.recIncome(s, r).total), [48000, 0]);
+});
+check('gig pay beside a regular check goes by the regular payday', () => {
+  const s = make('2026-01-07', { paychecks: [pc({ freq: 'gig', dow: 1, amount: 10000 }), pc({ freq: 'biweekly', next: '2026-01-02' })] });
+  assert.deepEqual([C.current(s).start, C.current(s).end, plan(s, 0, '2026-01-07').income], ['2026-01-02', '2026-01-16', 120000]);
+});
+check('one-time money lands in the paycheck for its date, now or later', () => {
+  const s = make('2026-01-02', { paychecks: [pc({})] }); C.putIncome(s, '2026-01-02', { name: 'Refund', amount: 25000, date: '2026-01-12' });
+  assert.deepEqual([0, 1, 2].map(k => plan(s, k, '2026-01-02').income), [100000, 125000, 100000]);
+});
+check('leftovers: offered once, added to the next check, never tithed or reported twice', () => {
+  const s = make('2026-01-02', { paychecks: [pc({})], envelopes: [{ id: 'g', name: 'Giving', amount: 0, pct: 10, roll: false }, { id: 'r', name: 'R', amount: 5000, pct: null, roll: true }] });
+  s.spends.push({ id: 'a', env: 'g', amount: 10000, date: '2026-01-03', note: '' }); C.rollForward(s, '2026-01-09'); assert.equal(C.leftover(s), 85000);
+  C.settleLeftover(s, '2026-01-09', true); assert.equal(C.leftover(s), 0); const p = plan(s, 0, '2026-01-09'); assert.equal(p.income, 185000); assert.equal(C.current(s).fills.g, 10000);
+  assert.equal(C.report(s, '2026-01-01', '2026-02-01', '2026-01-10').ins.length, 2);
+});
+check('categories that are only tracked: spending comes out of what is left', () => {
+  const s = make('2026-01-02', { paychecks: [pc({})], envelopes: [{ id: 't', name: 'Fun', amount: 0, pct: null, track: true }] }); assert.equal(plan(s, 0, '2026-01-02').left, 100000);
+  s.spends.push({ id: 'a', env: 't', amount: 2500, date: '2026-01-03', note: '' }); assert.equal(plan(s, 0, '2026-01-03').left, 97500);
+});
+check('month report adds up, and the spreadsheet file is safe to open', () => {
+  const s = make('2026-01-02', { paychecks: [pc({})], envelopes: [{ id: 'g', name: 'Groceries', icon: '', amount: 9000, pct: null }], bills: [bill({ id: 'b', due: '2026-01-05', every: '' })] }); C.payBill(s, 'b', '2026-01-02');
+  s.spends.push({ id: 'a', env: 'g', amount: 1234, date: '2026-01-03', note: '=HYPERLINK("x")' }, { id: 'c', env: '', amount: 100, date: '2026-02-01', note: '' });
+  const rep = C.report(s, '2026-01-01', '2026-02-01', '2026-01-03'); assert.deepEqual([rep.ins.length, rep.bills.length, rep.spent, rep.net], [1, 1, 1234, 100000 - 5000 - 1234]);
+  assert.match(C.csv(rep), /"'=HYPERLINK\(""x""\)"/); assert.match(C.csv(rep), /,-12\.34\r\n/); assert.equal(C.monthStart('2026-01-20', -1), '2025-12-01');
+});
+check('two phones: changes on each are both kept, the same bill paid on both counts once', () => {
+  const t = '2026-01-07', copy = x => JSON.parse(JSON.stringify(x)), base = C.sample(t), a = copy(base), b = copy(base), id = a.bills[0].id;
+  a.spends.push({ id: 'pa', env: '', amount: 100, date: t, note: '' }); b.spends.push({ id: 'pb', env: '', amount: 200, date: t, note: '' });
+  C.payBill(a, id, t); C.payBill(b, id, t); a.goals[0].target = 5; b.goals[0].name = 'New name'; b.goals.splice(1, 1); a.debts[0].rate = 1; b.debts.splice(0, 1); C.setAside(a, a.goals[0].id, 100, t); C.setAside(b, b.goals[0].id, 100, t);
+  const m = C.merge(base, a, b, t); assert.equal(m.spends.length, base.spends.length + 2); assert.equal(m.bills.length, base.bills.length + 1); assert.equal(m.glog.length, base.glog.length + 1);
+  assert.deepEqual([m.goals.length, m.goals[0].target, m.goals[0].name, m.debts.length], [1, 5, 'New name', 2]); assert.deepEqual(C.merge(b, m, b, t), m); assert.deepEqual(C.merge(base, base, m, t), m);
+});
 check('example budget makes sense on any day of the year', () => {
   for (let i = 0; i < 366; i++) { const d = C.addDays('2028-01-01', i), s = C.sample(d); assert.deepEqual(C.clean(JSON.parse(JSON.stringify(s)), d), s); for (let k = 0; k < 7; k++) assert(Number.isInteger(plan(s, k, d).left)); assert(C.payoff(C.openDebts(s), 6000, 'small').ok); }
 });
@@ -127,15 +171,16 @@ const MANY = process.argv.includes('--deep') ? 3000 : 300;
 check(MANY + ' random budgets: periods never gap or overlap, no payday is lost, totals always add up', () => {
   let seed = 7; const r = m => (seed = (seed * 48271) % 2147483647) % m;
   for (let i = 0; i < MANY; i++) {
-    let day = C.addDays('2026-01-01', r(700)); const f = () => ['weekly', 'biweekly', 'twice', 'monthly'][r(4)];
-    const pay = () => pc({ freq: f(), dow: r(7), next: C.addDays('2026-01-01', r(300)), day: 1 + r(31), days: [1 + r(31), 1 + r(31)], amount: r(300000) });
+    let day = C.addDays('2026-01-01', r(700)); const f = () => ['weekly', 'biweekly', 'twice', 'monthly', 'gig'][r(5)];
+    const pay = () => pc({ freq: f(), dow: r(7), next: C.addDays('2026-01-01', r(300)), day: 1 + r(31), days: [1 + r(31), 1 + r(31)], amount: r(300000), varies: !r(2) });
     const s = make(day, { paychecks: Array.from({ length: r(4) }, pay), envelopes: [{ id: 'e', amount: r(9000), pct: null, roll: true }, { id: 'p', amount: 0, pct: r(20), roll: false }], bills: Array.from({ length: r(5) }, () => bill({ due: C.addDays(day, r(60) - 10), every: ['', 'w1', 'm1', 'm3'][r(4)], amount: r(9) ? r(90000) : null })) });
     for (let j = 0; j < 6; j++) {
       const roll = r(4); if (roll === 0) { s.paychecks.push(pay()); C.replan(s, day); } else if (roll === 1) { const b = s.bills.find(x => !x.paid && x.amount != null); if (b) C.payBill(s, b.id, day); } else { day = C.addDays(day, r(40)); C.rollForward(s, day); }
+      if (!r(3)) C.putIncome(s, day, { name: 'Extra', amount: r(50000), date: day }); if (!r(3)) C.settleLeftover(s, day, true);
       const c = C.current(s); assert(c.start <= day && day < c.end, `today ${day} outside ${c.start}–${c.end}`);
       s.periods.reduce((a, b) => (assert.equal(a.end, b.start), b));
       const ahead = C.periodsAhead(s, 5); ahead.reduce((a, b) => (assert.equal(a.end, b.start), assert(b.end > b.start), b));
-      assert.equal(ahead.reduce((t, p) => t + C.incomeIn(s, p.start, p.end).total, 0), C.incomeIn(s, ahead[0].start, ahead[4].end).total);
+      if (!s.paychecks.some(p => p.freq === 'gig')) assert.equal(ahead.reduce((t, p) => t + C.incomeIn(s, p.start, p.end).total, 0), C.incomeIn(s, ahead[0].start, ahead[4].end).total);
       ahead.forEach((p, k) => { const v = C.periodPlan(s, p, k, day), t = v.totals; assert.equal(v.left, v.income - t.bills - t.spending - t.savings - t.debt); });
     }
   }

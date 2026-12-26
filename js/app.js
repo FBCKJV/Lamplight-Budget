@@ -1,6 +1,10 @@
 // Lamplight Budget: the screens. All the money math is in core.js.
 import * as C from './core.js';
+import { CLIENT_ID } from './config.js';
+import * as S from './scan.js';
+import { sync, connect, disconnect, linked, syncReady } from './sync.js';
 const APP_VERSION = '1.0';
+const GOOGLE = !!CLIENT_ID;
 const KEY = 'lb_budget_v1', KEY_UNDO = 'lb_before_restore', KEY_BAD = 'lb_unreadable', KEY_STEPS = 'lb_steps_hidden';
 const $ = s => document.querySelector(s), m = C.money;
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -14,7 +18,7 @@ const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 const TICK = '<i><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></i>';
 
 /* ===== Saved data ===== */
-let today = C.localToday(), st, tab = 'plan', at = 0, billView = 'due', example = false, blocked = '', paidShown = 40;
+let today = C.localToday(), st, tab = 'plan', at = 0, billView = 'due', spendView = 'now', repMonth = 0, example = false, blocked = '', paidShown = 40;
 const store = { get(k) { try { return localStorage.getItem(k); } catch { return null; } }, set(k, v) { try { localStorage.setItem(k, v); return true; } catch { return false; } }, del(k) { try { localStorage.removeItem(k); } catch { /* nothing to remove */ } } };
 function load() {
   const raw = store.get(KEY); blocked = '';
@@ -30,6 +34,7 @@ function load() {
 function save() {
   if (example || blocked) return;
   if (!store.set(KEY, JSON.stringify(st))) toast('Not saved: this phone’s storage is full or turned off for this site.');
+  if (linked()) { clearTimeout(save.t); save.t = setTimeout(syncNow, 2500); }
 }
 const started = () => st.paychecks.length || st.bills.length || st.envelopes.length || st.goals.length || st.debts.length || st.spends.length;
 function done(msg) { save(); closeSheet(); render(); if (msg) toast(msg); }
@@ -56,7 +61,13 @@ function billRow(b) {
   const open = `<button class="open" data-act="bill" data-id="${esc(b.est ? b.src : b.id)}"><span><b>${esc(b.name)}</b><small>${notes.join(' · ')}</small></span><span class="num">${amt}</span></button>`;
   return `<div class="row tick${b.paid ? ' paid' : ''}${b.est ? ' est' : ''}"><button class="box" data-act="tickbill" data-id="${esc(b.id)}" aria-pressed="${b.paid}" aria-label="${esc(b.name)} paid" ${b.est ? 'disabled' : ''}>${TICK}</button>${open}</div>`;
 }
+function moneyRow(w, k) {
+  const came = w.date <= today, ask = !w.real && !w.rest && w.varies && came;
+  const note = w.rest ? `${w.got ? m(w.got) + ' so far. ' : ''}${k ? 'Guess for a slow week' : 'Still expected, going by a slow week'}` : w.carry ? 'Leftover' : w.once ? `One time · ${near(w.date)}` : ask ? '<span class="bad">What did it come to?</span>' : w.real ? near(w.date) : `${near(w.date)}${w.varies ? ' · a safe guess' : ''}`;
+  return `<button class="row" data-act="money" data-id="${w.real}" data-pay="${w.pay}" data-on="${w.on || ''}" data-rest="${w.rest ? 1 : ''}"><span><b>${esc(w.name)}</b><small>${note}</small></span><span class="num">${ask || (!w.real && (w.varies || w.rest)) ? 'about ' : ''}${m(w.amount)}</span></button>`;
+}
 function envRow(env, fill) {
+  if (env.track) { const c = C.current(st); return `<button class="env" data-act="env" data-id="${env.id}"><span class="l"><b>${esc(env.icon)} ${esc(env.name)}</b><span class="num">${m(C.spentIn(st, env.id, c.start, '9999-12-31'))} spent</span></span><small class="muted">Just keeping track</small></button>`; }
   const left = C.envelopeLeft(st, env), c = C.current(st), whole = Math.max(fill, left + C.spentIn(st, env.id, c.start, '9999-12-31'));
   return `<button class="env" data-act="env" data-id="${env.id}"><span class="l"><b>${esc(env.icon)} ${esc(env.name)}</b><span class="num ${left < 0 ? 'bad' : ''}">${left < 0 ? m(-left) + ' over' : m(left) + ' left'}</span></span>${meter(left < 0 ? 1 : left, left < 0 ? 1 : whole, left < 0 ? 'over' : '')}<small class="muted">${m(fill)} each paycheck${env.pct != null ? ` (${env.pct}%)` : ''}${env.roll ? ' · leftover carries over' : ''}</small></button>`;
 }
@@ -75,17 +86,18 @@ function render() {
 }
 function welcome() {
   const bad = store.get(KEY_BAD) ? '<p class="bad">The saved budget on this phone couldn’t be read. If you have a backup file, restore it below.</p>' : '';
-  return `<div class="hello"><img src="icons/icon-192.png" alt=""><h2>Know what’s left from every paycheck</h2><p class="muted">Plan your bills, spending, savings and debts one paycheck at a time. No account, no ads. Everything stays on this phone.</p>${bad}</div>
-    ${btn('paynew', 'Start my budget')}${btn('example', 'See an example first', 'ghost')}${btn('restore', 'Restore a backup', 'ghost')}`;
+  return `<div class="hello"><img src="icons/icon-192.png" alt=""><h2>Know what’s left from every paycheck</h2><p class="muted">Plan your bills, spending, savings and debts one paycheck at a time. No account, no ads. Private to you.</p>${bad}</div>
+    ${btn('paynew', 'Start my budget')}${btn('example', 'See an example first', 'ghost')}${GOOGLE ? btn('google', 'Open my family’s shared budget', 'ghost') : ''}${btn('restore', 'Restore a backup file', 'ghost')}`;
 }
 function banner() {
   if (example) return `<div class="banner"><span>This is an example with made-up numbers.</span><button data-act="endexample">Start mine</button></div>`;
+  if (linked()) return syncReady() ? '' : `<div class="banner"><span>Sign in again to keep your budget backed up and shared.</span><button data-act="google">Sign in</button></div>`;
   if (C.daysBetween(st.lastBackup || st.created, today) >= 30) return `<div class="banner"><span>${st.lastBackup ? 'It’s been a month since your last backup.' : 'Your budget is only on this phone. Save a backup file.'}</span><button data-act="backup">Back up</button></div>`;
   return '';
 }
 function steps() {
   if (example || store.get(KEY_STEPS)) return '';
-  const s = [['paynew', st.paychecks.length, 'Add your paychecks', 'Each person’s check, and when it comes'], ['billnew', st.bills.length, 'Add your bills', 'Start with the ones due next'], ['envnew', st.envelopes.length, 'Set aside spending money', 'Groceries, gas, giving'], ['goalsgo', st.goals.length + st.debts.length, 'Add a savings goal or a debt', 'If you have one']];
+  const s = [['paynew', st.paychecks.length, 'Add your pay', 'Regular checks, changing checks or gig work'], ['billnew', st.bills.length, 'Add your bills', 'Start with the ones due next'], ['envstart', st.envelopes.length, 'Set up spending', 'Groceries, eating out, fun, giving'], ['goalsgo', st.goals.length + st.debts.length, 'Add a savings goal or a debt', 'If you have one']];
   if (s.every(x => x[1])) return '';
   return `${heading('Set up your budget')}<div class="card">${s.map(([a, ok, t, d], i) => `<button class="step${ok ? ' ok' : ''}" data-act="${a}"><i>${ok ? '✓' : i + 1}</i><span><b>${t}</b><small>${ok ? 'Added. Tap to add another' : d}</small></span></button>`).join('')}</div>${btn('hidesteps', 'Hide this list', 'ghost')}`;
 }
@@ -101,30 +113,37 @@ function planScreen() {
   const legend = PARTS.filter(([k]) => t[k] > 0 || k === 'bills').map(([k, l]) => `<div><i style="background:var(--c-${k})"></i><span>${l}</span><span class="num">${m(t[k])}</span></div>`).join('');
   let h = periodNav(per, at, C.daysBetween(today, per.end) > 95) + `<section class="check"><div class="lab">${p.left < 0 ? 'Short by' : 'Left after everything'}</div><div class="num big ${p.left < 0 ? 'short' : ''}">${m(Math.abs(p.left))}</div>
     <div class="bar" aria-hidden="true">${parts.map(([k]) => `<i style="flex:${t[k]};background:var(--c-${k})"></i>`).join('')}${p.left > 0 ? `<i style="flex:${p.left};background:var(--c-left)"></i>` : ''}</div>
-    <div class="legend">${p.isCur ? `<button data-act="got">` : '<div>'}<i style="background:#fff"></i><span>${p.isCur ? '<u>' : ''}${who ? 'Pay from ' + esc(who) : 'Pay'}${p.isCur ? '</u>' : ''}</span><span class="num">${m(p.income)}</span>${p.isCur ? '</button>' : '</div>'}${legend}</div></section>`;
+    <div class="legend"><div><i style="background:#fff"></i><span>${who ? 'Pay from ' + esc(who) : 'Money in'}</span><span class="num">${m(p.income)}</span></div>${legend}</div></section>`;
   if (p.left < 0) h += `<p class="pad small">To cover it, tap a bill to pay it from a later check, or lower a spending amount.</p>`;
   if (p.left > 0) {      // a tight check coming up: say so while there's still money to hold back
     const nx = C.periodPlan(st, C.periodsAhead(st, at + 2)[at + 1], at + 1, today);
     if (nx.left < 0) h += `<p class="pad small">The paycheck after this one is <b>${m(-nx.left)} short</b>. ${p.left >= -nx.left ? `Keep ${m(-nx.left)} of what’s left to cover it.` : 'Keep what’s left to help cover it.'}</p>`;
   }
   if (p.unknown) h += `<p class="pad small muted">${plural(p.unknown, 'bill')} with no amount yet ${p.unknown === 1 ? 'isn’t' : 'aren’t'} counted above.</p>`;
-  if (at === 0) h += steps();
+  if (at === 0) {
+    const extra = C.leftover(st);
+    if (extra > 0) h += `<div class="card pad" style="margin-top:.8rem"><p><b>${m(extra)} wasn’t used</b> from your last paycheck. Add it to this one?</p><div class="links">${btn('carry', 'Add it', '', 'y')}${btn('carry', 'No', 'ghost', 'n')}</div></div>`;
+    h += steps();
+  }
+  h += heading('Money in', m(p.income)) + (p.who.length ? `<div class="card">${p.who.map(w => moneyRow(w, at)).join('')}</div>` : '<div class="card pad muted">Nothing yet.</div>') + `<div class="links">${btn('moneynew', 'Add money', 'ghost')}${st.paychecks.length ? '' : btn('paynew', 'Add regular pay', 'ghost')}</div>`;
   h += heading('Bills', p.unpaid ? m(p.unpaid) + ' to pay' : '') + (p.bills.length ? `<div class="card">${p.bills.map(billRow).join('')}</div>` : `<div class="card pad muted">No bills from this check.</div>`) + `<div class="links">${btn('billnew', 'Add a bill', 'ghost')}</div>`;
-  if (p.envs.length) h += heading('Spending money') + `<div class="card">${p.isCur ? p.envs.map(e => envRow(e.env, e.fill)).join('') : p.envs.map(e => `<div class="row"><b>${esc(e.env.icon)} ${esc(e.env.name)}</b><span class="num">${m(e.fill)}</span></div>`).join('')}${p.loose ? `<div class="row"><span><b>Other spending</b><small>Not from a set-aside amount</small></span><span class="num">${m(p.loose)}</span></div>` : ''}</div>`;
+  if (p.envs.length) h += heading('Spending money') + `<div class="card">${p.isCur ? p.envs.map(e => envRow(e.env, e.fill)).join('') : p.envs.filter(e => !e.env.track).map(e => `<div class="row"><b>${esc(e.env.icon)} ${esc(e.env.name)}</b><span class="num">${m(e.fill)}</span></div>`).join('')}${p.loose ? `<div class="row"><span><b>Other spending</b><small>Not from a set-aside amount</small></span><span class="num">${m(p.loose)}</span></div>` : ''}</div>`;
   else if (p.loose) h += heading('Spending money') + `<div class="card"><div class="row"><b>Other spending</b><span class="num">${m(p.loose)}</span></div></div>`;
   const aside = (a, name, sub) => p.isCur ? `<div class="row tick"><button class="box" data-act="aside" data-id="${a.key}" data-amt="${a.amount}" aria-pressed="${a.done}" aria-label="${esc(name)} done">${TICK}</button><button class="open" data-act="${a.key === 'debt' ? 'goalsgo' : 'goal'}" data-id="${a.key}"><span><b>${esc(name)}</b><small>${a.done ? sub[1] : sub[0]}</small></span><span class="num">${m(a.amount)}</span></button></div>` : `<div class="row"><b>${esc(name)}</b><span class="num">${m(a.amount)}</span></div>`;
   if (p.asides.length || p.extra) h += heading('Set aside') + `<div class="card">${p.asides.map(a => aside(a, `${a.icon} ${a.name}`, ['Tick when you’ve moved it to savings', 'Saved'])).join('')}${p.extra ? aside(p.extra, `Extra on ${p.extra.name}`, ['Tick when you’ve paid it', 'Paid']) : ''}</div>`;
   return h;
 }
 function pastScreen() {
-  const r = st.periods.at(at - 1), inside = v => v >= r.start && v < r.end;
-  const bills = st.bills.filter(b => b.paid && inside(b.paidOn)), spends = st.spends.filter(s => !s.move && inside(s.date)), got = C.incomeOf(r);
-  const b = sum(bills, x => x.amount || 0), s = sum(spends, x => x.amount), g = sum(st.glog.filter(l => inside(l.date)), l => l.amount), d = sum(st.dlog.filter(l => !l.bill && inside(l.date)), l => l.amount || 0);
-  const line = (l, v) => `<div class="row"><b>${l}</b><span class="num">${m(v)}</span></div>`, by = {};
-  spends.forEach(x => { by[x.env] = (by[x.env] || 0) + x.amount; });
-  return periodNav(r, at, false) + `<div class="card">${line('Pay', got)}${line('Bills paid', b)}${line('Spent', s)}${g ? line('Saved', g) : ''}${d ? line('Extra on debt', d) : ''}<div class="row"><b>Not used</b><span class="num ${got - b - s - g - d < 0 ? 'bad' : 'good'}">${m(got - b - s - g - d)}</span></div></div>`
-    + (Object.keys(by).length ? heading('Where it went') + `<div class="card">${Object.entries(by).sort((x, y) => y[1] - x[1]).map(([id, v]) => { const e = st.envelopes.find(x => x.id === id); return line(e ? esc(e.icon + ' ' + e.name) : 'Other', v); }).join('')}</div>` : '')
-    + (bills.length ? heading('Bills paid') + `<div class="card">${bills.map(billRow).join('')}</div>` : '');
+  const r = st.periods.at(at - 1), inside = v => v >= r.start && v < r.end, x = C.summary(st, r), rep = C.report(st, r.start, r.end, today);
+  const line = (l, v) => `<div class="row"><b>${l}</b><span class="num">${m(v)}</span></div>`;
+  return periodNav(r, at, false) + `<div class="card">${line('Money in', x.income)}${line('Bills paid', x.bills)}${line('Spent', x.spent)}${x.saving ? line('Saved', x.saving) : ''}${x.debt ? line('Extra on debt', x.debt) : ''}${x.kept ? line('Carried over in spending', x.kept) : ''}<div class="row"><b>Not used</b><span class="num ${x.unused < 0 ? 'bad' : 'good'}">${m(x.unused)}</span></div></div>`
+    + heading('Money in') + `<div class="card">${x.who.map(w => moneyRow(w, at)).join('') || '<div class="pad muted">Nothing came in.</div>'}</div>` + bars(rep.cats)
+    + (rep.bills.length ? heading('Bills paid') + `<div class="card">${rep.bills.map(billRow).join('')}</div>` : '');
+}
+/** Spending by category, biggest first, with last month beside it if given. */
+function bars(cats, before) {
+  if (!cats.length) return ''; const top = Math.max(...cats.map(c => c.amount));
+  return heading('Where it went', m(sum(cats, c => c.amount))) + `<div class="card">${cats.map(c => { const was = before && before.cats.find(x => x.id === c.id)?.amount || 0, d = c.amount - was; return `<div class="env"><span class="l"><b>${esc(c.icon)} ${esc(c.name)}</b><span class="num">${m(c.amount)}</span></span>${meter(c.amount, top)}<small class="muted">${plural(c.n, 'purchase')}${was ? ` · ${d === 0 ? 'same as' : m(Math.abs(d)) + (d > 0 ? ' more than' : ' less than')} the month before` : ''}</small></div>`; }).join('')}</div>`;
 }
 function billsScreen() {
   const seg = `<div class="seg">${[['due', 'To pay'], ['ahead', '3 months'], ['paid', 'Paid']].map(([k, l]) => `<button data-act="billview" data-id="${k}" aria-pressed="${billView === k}">${l}</button>`).join('')}</div>`;
@@ -147,12 +166,22 @@ function billsScreen() {
   }
   return seg + h;
 }
-const STARTERS = [['🛒', 'Groceries'], ['⛽', 'Gas'], ['🙏', 'Giving'], ['🍔', 'Eating out'], ['🧒', 'Kids'], ['🏠', 'Household']];
+const STARTERS = [['🙏', 'Giving'], ['🛒', 'Groceries'], ['🍔', 'Eating out'], ['⛽', 'Gas'], ['🎬', 'Fun'], ['🧒', 'Kids'], ['🏠', 'Household'], ['👕', 'Clothes'], ['💊', 'Medical'], ['🐾', 'Pets']];
 function spendingScreen() {
   const envs = st.envelopes.filter(e => !e.gone), c = C.current(st), recent = st.spends.filter(s => !s.move).sort((a, b) => b.date.localeCompare(a.date)).slice(0, 25);
-  let h = envs.length ? `<div class="card">${envs.map(e => envRow(e, c.fills[e.id] || 0)).join('')}</div><div class="links">${btn('envnew', 'Add an amount', 'ghost')}${envs.length > 1 ? btn('move', 'Move money', 'ghost') : ''}</div>`
-    : `<div class="card pad"><p>Set an amount aside from each paycheck for everyday things. When you buy something, tap <b>Spent</b> and you’ll see what’s left.</p><div class="chips">${STARTERS.map(([i, n]) => `<button data-act="envnew" data-name="${n}" data-icon="${i}">${i} ${n}</button>`).join('')}</div></div>${btn('envnew', 'Something else', 'ghost')}`;
-  return h + heading('Recent') + (recent.length ? `<div class="card">${recent.map(spendRow).join('')}</div>` : '<div class="card pad muted">Nothing logged yet.</div>');
+  const seg = `<div class="seg">${[['now', 'This paycheck'], ['report', 'Month report']].map(([k, l]) => `<button data-act="spendview" data-id="${k}" aria-pressed="${spendView === k}">${l}</button>`).join('')}</div>`;
+  if (spendView === 'report') return seg + reportScreen();
+  let h = envs.length ? `<div class="card">${envs.map(e => envRow(e, c.fills[e.id] || 0)).join('')}</div><div class="links">${btn('envnew', 'Add a category', 'ghost')}${envs.filter(e => !e.track).length > 1 ? btn('move', 'Move money', 'ghost') : ''}</div>`
+    : `<div class="card pad"><p>Pick categories like groceries, eating out and fun. Set an amount for each paycheck, or just keep track. Then tap <b>Spent</b> when you buy something.</p>${btn('envstart', 'Set up spending')}${btn('envnew', 'Add my own category', 'ghost')}</div>`;
+  return seg + h + heading('Recent') + (recent.length ? `<div class="card">${recent.map(spendRow).join('')}</div>` : '<div class="card pad muted">Nothing logged yet.</div>');
+}
+const FULL = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+const repFor = n => C.report(st, C.monthStart(today, n), C.monthStart(today, n + 1), today), monthName = v => `${FULL[+v.slice(5, 7) - 1]} ${v.slice(0, 4)}`;
+function reportScreen() {
+  const r = repFor(repMonth), before = repFor(repMonth - 1), line = (l, v, c = '') => `<div class="row"><b>${l}</b><span class="num ${c}">${m(v)}</span></div>`;
+  return `<div class="period"><button data-act="month" data-id="-1" aria-label="Month before" ${r.from <= r.first && !r.spends.length && !r.bills.length ? 'disabled' : ''}><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button><div aria-live="polite"><b>${monthName(r.from)}</b></div><button data-act="month" data-id="1" aria-label="Next month" ${repMonth >= 0 ? 'disabled' : ''}><svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></button></div>
+    <div class="card">${line('Money in', r.income)}${line('Bills', r.bills.length ? sum(r.bills, b => b.amount || 0) : 0)}${line('Spending', r.spent)}${r.saved ? line('Savings', r.saved) : ''}${r.debt ? line('Extra on debt', r.debt) : ''}<div class="row"><b>${r.net < 0 ? 'More out than in' : 'Left over'}</b><span class="num ${r.net < 0 ? 'bad' : 'good'}">${m(Math.abs(r.net))}</span></div></div>
+    ${bars(r.cats, before)}${heading('Print or save')}${btn('print', 'Print this month’s expense sheet', 'ghost')}${btn('printblank', 'Print a blank sheet to fill in by hand', 'ghost')}${btn('csv', 'Save as a spreadsheet file', 'ghost')}`;
 }
 function goalsScreen() {
   let h = heading('Savings') + (st.goals.length ? `<div class="card">${st.goals.map(g => {
@@ -173,16 +202,16 @@ function goalsScreen() {
 let sheet = null, guard = !!history.state?.lb, back = null;
 function openSheet(o) {
   if (!sheet) { const d = document.activeElement?.dataset || {}; back = d.act ? `[data-act="${d.act}"]${d.id ? `[data-id="${d.id}"]` : ''}` : ''; }
-  sheet = o;
+  sheet = o; $('#toast').classList.remove('on');
   $('#layers').innerHTML = `<div class="layer"><form class="sheet" role="dialog" aria-modal="true" aria-labelledby="sh" novalidate autocomplete="off"><header><h2 id="sh" tabindex="-1">${o.title}</h2><button type="button" data-act="close">${o.save ? 'Cancel' : 'Close'}</button></header><div class="body">${o.body}<p class="err" role="alert"></p>${o.save ? `<button class="btn">${o.save}</button>` : ''}${o.after || ''}</div></form></div>`;
   $('#app').inert = $('#tabs').inert = true; document.body.style.overflow = 'hidden';
   if (!guard) { history.pushState({ lb: 1 }, ''); guard = true; }      // the phone's Back button closes the sheet
-  sync(); (o.focus && $(`.sheet [name="${o.focus}"]`) || $('#sh')).focus();
+  sync2(); (o.focus && $(`.sheet [name="${o.focus}"]`) || $('#sh')).focus();
 }
 function closeSheet() {
   if (!sheet) return; sheet = null; $('#layers').innerHTML = ''; $('#app').inert = $('#tabs').inert = false; document.body.style.overflow = '';
   setTimeout(() => { if (!sheet && back) $(back)?.focus({ preventScroll: true }); });       // after the screen is redrawn
-  if (updateReady) location.reload();
+  if (updateReady) location.reload(); else if (linked()) setTimeout(() => { if (!sheet) render(); });
 }
 window.addEventListener('popstate', () => { guard = false; if (sheet) closeSheet(); else if (tab !== 'plan' || at) { tab = 'plan'; at = 0; render(); } else history.back(); });
 const hint = h => h ? `<span class="hint">${h}</span>` : '';
@@ -199,7 +228,7 @@ const ICONS = ['🛒', '⛽', '🙏', '🍔', '🧒', '🏠', '👕', '💊', '�
 const icon = v => F.pick('icon', 'Picture', ICONS.map(i => [i, i]), v, '', 'icons');
 const vals = () => Object.fromEntries(new FormData($('.sheet')));
 /** Shows only the fields that go with what's picked. */
-function sync() { const v = vals(); document.querySelectorAll('[data-when]').forEach(e => { const [k, x] = e.dataset.when.split('='); e.hidden = !x.split('|').includes(v[k]); }); sheet?.live?.(v); }
+function sync2() { const v = vals(); document.querySelectorAll('[data-when]').forEach(e => { const [k, x] = e.dataset.when.split('='); e.hidden = !x.split('|').includes(v[k] ?? ''); }); sheet?.live?.(v); }
 const need = (v, what, zero) => { const c = C.parseMoney(v); if (c === null || Number.isNaN(c) || (!zero && c === 0)) throw new Error(`Enter ${what}, like 45 or 45.50.`); return c; };
 const needDate = (v, what) => { if (!C.isDate(v)) throw new Error(`Pick ${what}.`); return v; };
 const needName = v => { if (!v.trim()) throw new Error('Give it a name.'); return v.trim(); };
@@ -229,12 +258,15 @@ const acts = {
   billunpay: (e, id) => { C.unpayBill(st, id); done('Back to unpaid.'); },
 
   aside: (e, key) => { const on = e.getAttribute('aria-pressed') === 'true'; if (on) C.undoAside(st, key); else C.setAside(st, key, +e.dataset.amt, today); save(); render(); $(`[data-act=aside][data-id="${key}"]`)?.focus(); },
-  got: () => {
-    const c = C.current(st);
-    openSheet({ title: 'Pay this time', body: F.amt('got', 'What did it really come to?', C.incomeOf(c), `Expected ${m(c.exp)}. This changes only this paycheck.`), save: 'Save', focus: 'got',
-      after: c.got != null ? btn('gotreset', `Go back to ${m(c.exp)}`, 'ghost') : '', submit: v => { c.got = need(v.got, 'the amount', true); C.replan(st, today); done('Saved for this paycheck.'); } });
-  },
-  gotreset: () => { C.current(st).got = null; C.replan(st, today); done(); },
+  carry: (e, id) => { C.settleLeftover(st, today, id === 'y'); done(id === 'y' ? 'Added to this paycheck.' : ''); },
+  moneynew: () => moneyForm(), money: e => moneyForm(e.dataset),
+  moneydel: (e, id) => { C.dropIncome(st, today, id); done('Removed.'); },
+  spendview: (e, k) => { spendView = k; repMonth = 0; render(); scrollTo(0, 0); $(`[data-act=spendview][data-id=${k}]`).focus(); }, month: (e, d) => { repMonth += +d; render(); },
+  print: () => printSheet(repFor(repMonth)), printblank: () => printSheet(null), csv: () => { const r = repFor(repMonth); r.spends = r.spends.map(x => ({ ...x, cat: st.envelopes.find(e => e.id === x.env)?.name || 'Other' })); give(`expenses-${r.from.slice(0, 7)}.csv`, C.csv(r), 'text/csv'); },
+  scan: (e, id) => scanPick(id), snap: () => scanFile(true), choose: () => scanFile(false),
+  google: () => connect(), unlink: () => { disconnect(); done('This phone is no longer linked. The budget is still here and in your Google Drive.'); }, syncnow: () => syncNow(true),
+  envstart: () => openSheet({ title: 'Set up spending', save: 'Save', body: `<p class="muted">Fill in what you’d like to set aside from each paycheck. Skip any you don’t need.</p>${STARTERS.filter(([, n]) => !st.envelopes.some(x => !x.gone && x.name === n)).map(([i, n]) => `<label class="quick"><span>${i} ${n}</span><input class="in" name="${n}" inputmode="decimal" placeholder="$0" maxlength="10" aria-label="${n} amount"></label>`).join('')}<p class="muted small">You can change these, use a percent for giving, or add your own afterward.</p>`,
+    submit: v => { const add = []; for (const [i, n] of STARTERS) if (v[n] && C.parseMoney(v[n]) !== 0) add.push({ id: C.newId(), name: n, icon: i, amount: need(v[n], `an amount for ${n}`), pct: null, roll: false, track: false, gone: false }); if (!add.length) throw new Error('Fill in at least one.'); st.envelopes.push(...add); C.replan(st, today); done('Saved.'); } }),
   paynew: () => payForm(), pay: (e, id) => payForm(find('paychecks', id)),
   paydel: (e, id) => { if (!sure(e, 'Tap again to delete')) return; st.paychecks = st.paychecks.filter(x => x.id !== id); C.replan(st, today); done('Paycheck deleted.'); },
 
@@ -243,7 +275,7 @@ const acts = {
   env: (e, id) => envSheet(find('envelopes', id)), envnew: e => envForm(null, e.dataset), envedit: (e, id) => envForm(find('envelopes', id)),
   envdel: (e, id) => { if (!sure(e, 'Tap again to remove. What you spent stays in your history')) return; find('envelopes', id).gone = true; C.replan(st, today); done('Removed.'); },
   move: (e, id) => {
-    const o = st.envelopes.filter(x => !x.gone).map(x => [x.id, `${esc(x.icon)} ${esc(x.name)} ${m(C.envelopeLeft(st, x))}`]);
+    const o = st.envelopes.filter(x => !x.gone && !x.track).map(x => [x.id, `${esc(x.icon)} ${esc(x.name)} ${m(C.envelopeLeft(st, x))}`]);
     openSheet({ title: 'Move money', body: F.pick('from', 'From', o, '') + F.pick('to', 'To', o, id || '') + F.amt('amount', 'How much?'), save: 'Move it',
       submit: v => { if (!v.from || !v.to || v.from === v.to) throw new Error('Pick two different ones.'); C.moveMoney(st, v.from, v.to, need(v.amount, 'an amount'), today); done('Moved.'); } });
   },
@@ -268,27 +300,96 @@ const acts = {
   settings: () => openSheet({ title: 'Settings', body: settings() }),
   backup, restore,
   unrestore: () => { const raw = store.get(KEY_UNDO); if (!raw) return; try { st = C.clean(JSON.parse(raw), today); } catch { toast('That copy couldn’t be read.'); return; } store.del(KEY_UNDO); example = false; done('Your earlier budget is back.'); },
-  erase: e => { if (!sure(e, 'Tap again to erase the whole budget from this phone')) return; [KEY, KEY_UNDO, KEY_BAD, KEY_STEPS].forEach(store.del); example = false; st = C.blank(today); tab = 'plan'; at = 0; closeSheet(); render(); toast('Erased.'); },
+  erase: e => { if (!sure(e, linked() ? 'Tap again to erase it from this phone. The copy in Google Drive stays' : 'Tap again to erase the whole budget from this phone')) return; [KEY, KEY_UNDO, KEY_BAD, KEY_STEPS].forEach(k => store.del(k)); disconnect(); example = false; st = C.blank(today); tab = 'plan'; at = 0; closeSheet(); render(); toast('Erased.'); },
 };
-function pay(b, amount) {
-  const debt = b.debt && find('debts', b.debt); C.payBill(st, b.id, today, amount);
+function pay(b, amount, when = today) {
+  const debt = b.debt && find('debts', b.debt); C.payBill(st, b.id, when, amount);
   const next = st.bills.find(x => x.from === b.id && !x.paid);
   done(debt && C.balance(st, debt) <= 0 ? `${debt.name} is paid off!` : `${b.name} paid.${next ? ` Next one is due ${md(next.due)}.` : ''}`);
 }
 const payAmount = b => openSheet({ title: esc(b.name), body: F.amt('amount', 'How much was it?'), save: 'Mark paid', focus: 'amount', submit: v => pay(b, need(v.amount, 'the amount')) });
 
 function payForm(p) {
-  const f = p || { name: '', amount: null, freq: 'biweekly', dow: 5, next: '', days: [15, 31], day: 1 };
-  openSheet({ title: p ? 'Edit paycheck' : 'Add a paycheck', save: 'Save', focus: p ? '' : 'name', after: p ? sureBtn('paydel', 'Delete this paycheck', p.id) : '',
-    body: F.txt('name', 'Whose check, or where from?', f.name, 'If two people get paid, add each one separately.', 'Dad') + F.amt('amount', 'Usual take-home pay', f.amount, 'If it changes, use a low, safe number.')
-      + F.pick('freq', 'How often?', [['weekly', 'Every week'], ['biweekly', 'Every 2 weeks'], ['twice', 'Twice a month'], ['monthly', 'Once a month']], f.freq)
+  const f = p || { name: '', amount: null, varies: false, freq: 'biweekly', dow: 5, next: '', days: [15, 31], day: 1 };
+  openSheet({ title: p ? 'Edit pay' : 'Add pay', save: 'Save', focus: p ? '' : 'name', after: p ? sureBtn('paydel', 'Delete this paycheck', p.id) : '',
+    body: F.txt('name', 'Whose pay, or where from?', f.name, 'Add each person or job separately.', 'Dad')
+      + F.pick('freq', 'How often?', [['weekly', 'Every week'], ['biweekly', 'Every 2 weeks'], ['twice', 'Twice a month'], ['monthly', 'Once a month'], ['gig', 'No set payday']], f.freq)
+      + F.when('freq=weekly|biweekly|twice|monthly', F.sw('varies', 'The amount changes', 'Asks what it came to each payday', f.varies)) + F.amt('amount', '<span id="amtlab"></span>', f.amount, '<span id="amthint"></span>')
+      + F.when('freq=gig', F.pick('gdow', 'Start each week’s plan on', DOW.map((d, i) => [i, d]), f.freq === 'gig' ? f.dow : 1))
       + F.when('freq=weekly', F.pick('dow', 'Which day?', DOW.map((d, i) => [i, d]), f.dow)) + F.when('freq=biweekly', F.date('next', 'Any one payday', f.next, 'The last one or the next one. The rest are counted from it.'))
       + F.when('freq=twice', `<div class="two">${F.num('d1', 'First day', f.days[0])}${F.num('d2', 'Second day', f.days[1])}</div><p class="muted small">Use 31 for the last day of the month.</p>`) + F.when('freq=monthly', F.num('day', 'Day of the month', f.day, 'Use 31 for the last day.')),
+    live: v => { const gig = v.freq === 'gig'; $('#amtlab').textContent = gig ? 'What does a slow week bring in?' : v.varies ? 'A low, safe guess' : 'Take-home pay'; $('#amthint').textContent = gig ? 'Put 0 to plan only with money you already have. Add the real money as it comes.' : v.varies ? 'Planning low means a good check is a bonus.' : ''; },
     submit: v => {
       const dom = x => { const n = Number(x); if (!Number.isInteger(n) || n < 1 || n > 31) throw new Error('Use a day from 1 to 31.'); return n; };
-      const n = { name: needName(v.name), amount: need(v.amount, 'the take-home pay'), freq: v.freq, dow: +v.dow, next: v.freq === 'biweekly' ? needDate(v.next, 'a payday') : f.next, days: v.freq === 'twice' ? [dom(v.d1), dom(v.d2)] : f.days, day: v.freq === 'monthly' ? dom(v.day) : f.day };
-      put('paychecks', p, n); C.replan(st, today); navigator.storage?.persist?.().catch(() => {}); done('Paycheck saved.');
+      const n = { name: needName(v.name), amount: need(v.amount, 'the amount', v.freq === 'gig'), varies: v.freq !== 'gig' && !!v.varies, freq: v.freq, dow: v.freq === 'gig' ? +v.gdow : +v.dow, next: v.freq === 'biweekly' ? needDate(v.next, 'a payday') : f.next, days: v.freq === 'twice' ? [dom(v.d1), dom(v.d2)] : f.days, day: v.freq === 'monthly' ? dom(v.day) : f.day };
+      put('paychecks', p, n); C.replan(st, today); navigator.storage?.persist?.().catch(() => {}); done('Pay saved.');
     } });
+}
+function moneyForm(d = {}, pre = {}) {
+  const pay = d.pay && find('paychecks', d.pay), i = d.id && find('income', d.id), gigs = st.paychecks.filter(p => p.freq === 'gig');
+  if (d.on && !i) { const slot = C.incomeIn(st, d.on, C.addDays(d.on, 1), at < 0 ? st.periods.at(at - 1).slots.filter(x => x.on === d.on) : undefined).who.find(w => w.pay === d.pay); d = { ...d, exp: slot?.expected, name: slot?.name }; }
+  const onCheck = d.on || i?.on, kinds = [['', 'One time'], ...gigs.map(p => [p.id, esc(p.name)])];
+  openSheet({ title: onCheck ? `${esc(i?.name || d.name || 'Pay')}, ${md(i?.on || d.on)}` : i ? 'Edit money in' : 'Add money', save: 'Save', focus: 'amount',
+    body: (onCheck || i ? '' : SCAN('income')) + F.amt('amount', onCheck ? 'What did it really come to?' : 'How much?', i ? i.amount : pre.amount ?? (d.rest ? null : d.exp), onCheck ? 'Changes only this one check.' : '')
+      + (onCheck ? '' : (gigs.length ? F.pick('pay', 'What kind?', kinds, i ? i.pay : d.pay || (gigs.length === 1 && !pre.name ? gigs[0].id : '')) : '') + F.when('pay=', F.txt('name', 'Where from?', i ? i.name : pre.name || '', '', 'Tax refund, yard sale, gift')) + F.date('date', 'When', i ? i.date : pre.date || today, 'If it hasn’t come yet, use the day you expect it.')),
+    after: i ? sureBtn('moneydel', onCheck ? 'Go back to the usual amount' : 'Delete', i.id) : '',
+    submit: v => {
+      const amount = need(v.amount, 'the amount', !!onCheck);
+      if (onCheck) C.putIncome(st, today, { ...(i ? { id: i.id } : {}), pay: d.pay, on: i?.on || d.on, date: i?.on || d.on, name: i?.name || d.name || 'Pay', amount });
+      else { const g = v.pay && find('paychecks', v.pay); C.putIncome(st, today, { ...(i ? { id: i.id } : {}), pay: v.pay || '', name: g ? g.name : v.name.trim() || 'Money in', amount, date: needDate(v.date, 'the day') }); }
+      done('Saved.');
+    } });
+}
+const SCAN = kind => `<button type="button" class="btn ghost scan" data-act="scan" data-id="${kind}"><svg viewBox="0 0 24 24"><path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3M7 12h10"/></svg>${{ bill: 'Scan a bill', spend: 'Scan a receipt', income: 'Scan a pay stub' }[kind]}</button>`;
+function scanPick(kind) { scanKind = kind; openSheet({ title: 'Scan', body: `<p>Use a photo or a screenshot. You’ll check everything before it’s saved.</p>${btn('snap', 'Take a photo')}${btn('choose', 'Choose a picture or screenshot', 'ghost')}<p class="muted small">The picture is read on this phone and isn’t sent anywhere or kept. The first scan downloads the reader (about 7 MB); after that it works with no signal. Lay paper flat in good light.</p>` }); }
+let scanKind = '', scanRun = 0;
+function scanFile(camera) {
+  const i = document.createElement('input'); i.type = 'file'; i.accept = 'image/*'; if (camera) i.setAttribute('capture', 'environment'); i.id = 'scanfile'; i.hidden = true; document.body.append(i);
+  i.onchange = async () => {
+    const f = i.files[0]; i.remove(); if (!f) return; const run = ++scanRun, mine = { title: 'Reading…', body: `<div class="meter"><i id="prog" style="width:4%"></i></div><p class="muted">This takes a few seconds. The first time takes longer.</p>` }; openSheet(mine);
+    try { const { text, picture } = await S.read(f, p => { const e = $('#prog'); if (e) e.style.width = Math.max(4, p * 100) + '%'; }); if (run === scanRun && sheet === mine) review(text, picture); }
+    catch { if (sheet === mine) openSheet({ title: 'That didn’t work', body: `<p>${navigator.onLine ? 'The picture couldn’t be read. If it’s a PDF, take a screenshot of it and use that.' : 'The first scan needs internet to download the reader. Try again when you’re online, or type it in.'}</p>${btn('scan', 'Try another picture', '', scanKind)}` }); }
+  }; i.click();
+}
+/** Everything the scanner found, beside the picture, to fix before anything is saved. */
+function review(text, picture, forced) {
+  const open = st.bills.filter(b => !b.paid), g = S.parse(text, today, open), kind = forced || (g.paid ? 'paid' : g.words < 2 ? scanKind : g.kind), found = g.match && find('bills', g.match);
+  const envs = st.envelopes.filter(e => !e.gone), opt = [['bill', 'A bill to pay'], ...(open.length ? [['paid', 'A bill I paid']] : []), ['spend', 'Something I bought'], ['income', 'Money that came in']];
+  openSheet({ title: 'Check it over', save: 'Save', body: `<img class="shot" src="${picture}" alt="The picture you scanned">${g.amount == null ? '<p class="bad">I couldn’t find an amount. Type it in.</p>' : g.certain ? '' : '<p class="bad">I’m not sure about the amount. Check it against the picture.</p>'}`
+      + F.pick('kind', 'What is it?', opt, kind) + F.amt('amount', 'Amount', g.amount) + (g.amounts.length > 1 ? `<div class="chips found" aria-label="Other amounts on it">${g.amounts.map(c => `<button type="button" data-set="amount" data-val="${(c / 100).toFixed(2)}">${m(c)}</button>`).join('')}</div>` : '')
+      + (open.length ? F.when('kind=bill', F.pick('match', 'Which bill?', [['', 'A new one'], ...open.map(b => [b.id, esc(b.name)])], found ? found.id : '')) + F.when('kind=paid', F.pick('paidbill', 'Which bill?', open.map(b => [b.id, `${esc(b.name)}, ${md(b.due)}`]), found ? found.id : '')) : '')
+      + `<div id="namebox">${F.txt('name', 'Name', g.name)}</div>` + F.date('date', '<span id="datelab"></span>', g.date || (kind === 'bill' ? '' : today)) + (g.dates.length > 1 ? `<div class="chips found" aria-label="Other dates on it">${g.dates.map(d => `<button type="button" data-set="date" data-val="${d}">${md(d)}</button>`).join('')}</div>` : '')
+      + F.when('kind=bill', F.when('match=', F.pick('every', 'How often?', EVERY, 'm1') + F.sw('varies', 'Changes each time', '', true))) + F.when('kind=spend', F.pick('env', 'Category', [...envs.map(e => [e.id, `${esc(e.icon)} ${esc(e.name)}`]), ['-', 'Other']], S.category(text, g.name, st) || (envs.length ? '' : '-'))),
+    live: v => { $('#namebox').hidden = v.kind === 'paid' || (v.kind === 'bill' && !!v.match); $('#datelab').textContent = { bill: 'Due date', paid: 'Day you paid', spend: 'Day you bought it', income: 'Day it came' }[v.kind]; },
+    submit: v => {
+      const amount = need(v.amount, 'the amount'), date = needDate(v.date, 'the date');
+      if (v.kind !== 'bill' && v.kind !== 'income' && date > today) throw new Error('That day hasn’t come yet. Check the date.');
+      if (v.kind === 'paid') { const b = find('bills', v.paidbill); if (!b) throw new Error('Pick which bill you paid.'); return pay(b, amount, date); }
+      if (v.kind === 'bill') {
+        const b = v.match && find('bills', v.match);
+        if (b) put('bills', b, { amount, due: date, day: b.due === date ? b.day : +date.slice(8), edited: true });
+        else put('bills', null, { name: needName(v.name), amount, due: date, day: +date.slice(8), every: v.every, varies: !!v.varies, payOn: '', grace: 0, autopay: false, note: '', paid: false, paidOn: '', debt: '', from: '', edited: false });
+        return done(b ? `${b.name} updated.` : 'Bill added.');
+      }
+      if (v.kind === 'income') { C.putIncome(st, today, incomeFor(v.name.trim() || 'Money in', amount, date)); return done('Money added.'); }
+      if (!v.env) throw new Error('Pick a category.');
+      const twin = st.spends.find(s => s.amount === amount && s.date === date && !s.move); if (twin && !sheet.twin) { sheet.twin = true; throw new Error(`You already have ${m(amount)} on ${md(date)}. Tap Save again if this is a different purchase.`); }
+      put('spends', null, { amount, env: v.env === '-' ? '' : v.env, note: v.name.trim(), date }); done('Purchase added.');
+    } });
+}
+/** A scanned pay stub fills in the check it belongs to, if one was due within three days and isn't entered yet. */
+function incomeFor(name, amount, date) {
+  for (const p of st.paychecks) { if (p.freq === 'gig') continue; const on = C.payDates(p, C.addDays(date, -3), C.addDays(date, 4)).find(d => !st.income.some(i => i.pay === p.id && i.on === d)); if (on && (st.paychecks.length === 1 || name.toLowerCase().includes(p.name.toLowerCase()) || (p.amount && Math.abs(amount - p.amount) < p.amount * .35))) return { pay: p.id, on, date: on, name: p.name, amount }; }
+  return { name, amount, date };
+}
+function printSheet(r) {
+  const cell = (a, b, c, d) => `<tr><td>${a}</td><td>${b}</td><td>${c}</td><td class="n">${d}</td></tr>`, table = (t, head, rows, total) => `<h2>${t}</h2><table><thead><tr>${head.map((h, i) => `<th${i === 3 ? ' class="n"' : ''}>${h}</th>`).join('')}</tr></thead><tbody>${rows}</tbody>${total != null ? `<tfoot><tr><td colspan="3">Total</td><td class="n">${total}</td></tr></tfoot>` : ''}</table>`;
+  const cat = id => esc(st.envelopes.find(e => e.id === id)?.name || 'Other'), blank = n => cell('&nbsp;', '', '', '').repeat(n);
+  $('#print').innerHTML = r ? `<h1>Expense sheet: ${monthName(r.from)}</h1><table class="tot"><tbody>${[['Money in', r.income], ['Bills', sum(r.bills, b => b.amount || 0)], ['Spending', r.spent], ['Savings', r.saved], ['Extra on debt', r.debt], ['Left over', r.net]].map(([l, v]) => `<tr><td>${l}</td><td class="n">${m(v)}</td></tr>`).join('')}</tbody></table>
+    ${r.cats.length ? `<h2>Spending by category</h2><table class="tot"><tbody>${r.cats.map(c => `<tr><td>${esc(c.name)}</td><td class="n">${m(c.amount)}</td></tr>`).join('')}</tbody></table>` : ''}
+    ${r.ins.length ? table('Money in', ['Date', 'From', '', 'Amount'], r.ins.map(w => cell(md(w.date), esc(w.name), '', m(w.amount))).join(''), m(r.income)) : ''}${r.bills.length ? table('Bills paid', ['Paid', 'Bill', 'Due', 'Amount'], r.bills.map(b => cell(md(b.paidOn), esc(b.name), md(b.due), m(b.amount || 0))).join(''), m(sum(r.bills, b => b.amount || 0))) : ''}${r.spends.length ? table('Purchases', ['Date', 'What', 'Category', 'Amount'], r.spends.map(x => cell(md(x.date), esc(x.note), cat(x.env), m(x.amount))).join(''), m(r.spent)) : ''}`
+    : `<h1>Expense sheet</h1><p>Month: ____________________ &nbsp; Money in: $ ______________</p>${table('Bills', ['Due', 'Bill', 'Paid on', 'Amount'], st.bills.filter(b => !b.paid).sort((a, b) => a.due.localeCompare(b.due)).slice(0, 12).map(b => cell(md(b.due), esc(b.name), '', b.varies || b.amount == null ? '' : m(b.amount))).join('') + blank(3), '')}${table('Purchases', ['Date', 'What', 'Category', 'Amount'], blank(16), '')}`;
+  print();
 }
 function billForm(b) {
   if (b?.paid) return openSheet({ title: esc(b.name), body: `<p>${m(b.amount || 0)}, paid ${day(b.paidOn)}. It was due ${day(b.due)}.</p>${b.note ? `<p class="muted">${esc(b.note)}</p>` : ''}`, after: btn('billunpay', 'It isn’t paid', 'ghost', b.id) + sureBtn('billdel', 'Delete from history', b.id) });
@@ -296,7 +397,7 @@ function billForm(b) {
   const per = C.periodsAhead(st.periods.length ? st : (C.rollForward(st, today), st), 7).map(p => p.start);
   if (f.payOn && !per.includes(f.payOn)) per.unshift(f.payOn);
   openSheet({ title: b ? 'Edit bill' : 'Add a bill', save: 'Save', focus: b ? '' : 'name', after: b ? sureBtn('billdel', 'Delete this bill', b.id) : '',
-    body: F.txt('name', 'What’s it for?', f.name, '', 'Electric') + F.amt('amount', 'Amount', f.amount, 'Leave empty if you don’t know yet.') + F.sw('varies', 'Changes each time', 'Asks for the amount every time', f.varies) + F.date('due', 'Due date', f.due)
+    body: (b ? '' : SCAN('bill')) + F.txt('name', 'What’s it for?', f.name, '', 'Electric') + F.amt('amount', 'Amount', f.amount, 'Leave empty if you don’t know yet.') + F.sw('varies', 'Changes each time', 'Asks for the amount every time', f.varies) + F.date('due', 'Due date', f.due)
       + F.pick('every', 'How often?', [...EVERY, ['other', 'Other']], odd ? 'other' : f.every) + F.when('every=other', `<div class="two">${F.num('n', 'Every', odd ? f.every.slice(1) : 2)}${F.pick('unit', 'Of these', [['w', 'Weeks'], ['m', 'Months']], odd ? f.every[0] : 'm')}</div>`)
       + F.pick('payOn', 'Pay it from which check?', [['', 'The one before it’s due'], ...per.map(d => [d, md(d)])], f.payOn, '<span id="paywarn"></span>') + F.num('grace', 'Days late it can be with no fee', f.grace, '0 if there’s no grace period.')
       + F.sw('autopay', 'Paid automatically', 'Still tick it once it comes out', f.autopay) + F.txt('note', 'Note', f.note, '', 'Account number ending, website'),
@@ -313,26 +414,26 @@ function billForm(b) {
 function spendForm(s) {
   const envs = st.envelopes.filter(e => !e.gone || e.id === s?.env), f = s || { amount: null, env: envs.length === 1 ? envs[0].id : null, date: today, note: '' };
   openSheet({ title: s ? 'Edit spending' : 'What did you spend?', save: 'Save', focus: 'amount', after: s ? sureBtn('spenddel', 'Delete', s.id) : '',
-    body: F.amt('amount', 'Amount', f.amount) + F.pick('env', 'From', [...envs.map(e => [e.id, `${esc(e.icon)} ${esc(e.name)}`]), ['-', 'Other']], f.env === '' ? '-' : f.env ?? '') + F.txt('note', 'What was it? (optional)', f.note) + F.date('date', 'When', f.date, '', today),
+    body: (s ? '' : SCAN('spend')) + F.amt('amount', 'Amount', f.amount) + F.pick('env', 'Category', [...envs.map(e => [e.id, `${esc(e.icon)} ${esc(e.name)}`]), ['-', 'Other']], f.env === '' ? '-' : f.env ?? '') + F.txt('note', 'What was it? (optional)', f.note) + F.date('date', 'When', f.date, '', today),
     submit: v => {
-      const amount = need(v.amount, 'the amount'); if (!v.env) throw new Error('Pick what it came from.');
+      const amount = need(v.amount, 'the amount'); if (!v.env) throw new Error('Pick a category.');
       if (needDate(v.date, 'the day') > today) throw new Error('That day hasn’t come yet.');
       put('spends', s, { amount, env: v.env === '-' ? '' : v.env, note: v.note.trim(), date: v.date });
-      const e = find('envelopes', v.env), left = e && C.envelopeLeft(st, e); done(e ? (left < 0 ? `${e.name} is ${m(-left)} over.` : `${m(left)} left for ${e.name}.`) : 'Saved.');
+      const e = find('envelopes', v.env), left = e && C.envelopeLeft(st, e); done(e?.track ? 'Saved.' : e ? (left < 0 ? `${e.name} is ${m(-left)} over.` : `${m(left)} left for ${e.name}.`) : 'Saved.');
     } });
 }
 function envSheet(e) {
   const c = C.current(st), left = C.envelopeLeft(st, e), list = st.spends.filter(s => s.env === e.id && (e.roll || s.date >= c.start)).sort((a, b) => b.date.localeCompare(a.date)).slice(0, 30);
-  openSheet({ title: `${esc(e.icon)} ${esc(e.name)}`, body: `<p>${left < 0 ? `<span class="bad">${m(-left)} over</span>` : `<b>${m(left)}</b> left`}, ${C.daysBetween(today, c.end)} ${C.daysBetween(today, c.end) === 1 ? 'day' : 'days'} until the next paycheck.</p>${list.length ? `<div class="card">${list.map(s => s.move ? `<div class="row"><span><b>${s.amount < 0 ? 'Moved in' : 'Moved out'}</b><small>${near(s.date)}</small></span><span class="num">${m(Math.abs(s.amount))}</span></div>` : spendRow(s)).join('')}</div>` : '<p class="muted">Nothing spent from it yet.</p>'}`,
-    after: btn('envedit', 'Change the amount', 'ghost', e.id) + (st.envelopes.filter(x => !x.gone).length > 1 ? btn('move', 'Move money', 'ghost', e.id) : '') });
+  openSheet({ title: `${esc(e.icon)} ${esc(e.name)}`, body: `<p>${e.track ? `<b>${m(C.spentIn(st, e.id, c.start, '9999-12-31'))}</b> spent` : left < 0 ? `<span class="bad">${m(-left)} over</span>` : `<b>${m(left)}</b> left`}, ${C.daysBetween(today, c.end)} ${C.daysBetween(today, c.end) === 1 ? 'day' : 'days'} until the next paycheck.</p>${list.length ? `<div class="card">${list.map(s => s.move ? `<div class="row"><span><b>${s.amount < 0 ? 'Moved in' : 'Moved out'}</b><small>${near(s.date)}</small></span><span class="num">${m(Math.abs(s.amount))}</span></div>` : spendRow(s)).join('')}</div>` : '<p class="muted">Nothing spent from it yet.</p>'}`,
+    after: btn('envedit', 'Change it', 'ghost', e.id) + (!e.track && st.envelopes.filter(x => !x.gone && !x.track).length > 1 ? btn('move', 'Move money', 'ghost', e.id) : '') });
 }
 function envForm(e, d = {}) {
-  const f = e || { name: d.name || '', icon: d.icon || '💵', amount: null, pct: d.name === 'Giving' ? 10 : null, roll: false };
-  openSheet({ title: e ? 'Edit spending money' : 'Set aside spending money', save: 'Save', focus: e ? '' : f.name ? (f.pct == null ? 'amount' : 'pct') : 'name', after: e ? sureBtn('envdel', 'Remove', e.id) : '',
-    body: F.txt('name', 'What’s it for?', f.name, '', 'Groceries') + F.pick('kind', 'Each paycheck, set aside', [['amt', 'An amount'], ['pct', 'A percent of the check']], f.pct == null ? 'amt' : 'pct') + F.when('kind=amt', F.amt('amount', 'Amount', f.pct == null ? f.amount : null)) + F.when('kind=pct', F.num('pct', 'Percent', f.pct ?? 10, 'For giving, 10 is a tithe of take-home pay.')) + F.sw('roll', 'Carry leftovers over', 'Off: starts fresh each paycheck', f.roll) + icon(f.icon),
+  const f = e || { name: d.name || '', icon: d.icon || '💵', amount: null, pct: null, roll: false, track: false };
+  openSheet({ title: e ? 'Edit category' : 'Add a spending category', save: 'Save', focus: e ? '' : f.name ? (f.pct == null ? 'amount' : 'pct') : 'name', after: e ? sureBtn('envdel', 'Remove', e.id) : '',
+    body: F.txt('name', 'What’s it for?', f.name, '', 'Groceries') + F.pick('kind', 'Each paycheck, set aside', [['amt', 'An amount'], ['pct', 'A percent of the check'], ['track', 'Nothing, just keep track']], f.track ? 'track' : f.pct == null ? 'amt' : 'pct') + F.when('kind=amt', F.amt('amount', 'Amount', f.pct == null ? f.amount : null)) + F.when('kind=pct', F.num('pct', 'Percent', f.pct ?? 10, 'For giving, 10 is a tithe of take-home pay.')) + F.when('kind=amt|pct', F.sw('roll', 'Carry leftovers over', 'Off: starts fresh each paycheck', f.roll)) + icon(f.icon),
     submit: v => {
       const pct = Number(v.pct); if (v.kind === 'pct' && !(v.pct.trim() && pct > 0 && pct <= 100)) throw new Error('Use a percent from 1 to 100.');
-      put('envelopes', e, { name: needName(v.name), icon: v.icon, amount: v.kind === 'amt' ? need(v.amount, 'the amount') : 0, pct: v.kind === 'pct' ? pct : null, roll: !!v.roll, gone: false }); C.replan(st, today); done('Saved.');
+      put('envelopes', e, { name: needName(v.name), icon: v.icon, amount: v.kind === 'amt' ? need(v.amount, 'the amount') : 0, pct: v.kind === 'pct' ? pct : null, roll: v.kind !== 'track' && !!v.roll, track: v.kind === 'track', gone: false }); C.replan(st, today); done('Saved.');
     } });
 }
 function goalSheet(g) {
@@ -345,7 +446,7 @@ function goalMoney(g, way) {
     submit: v => {
       const amount = need(v.amount, 'an amount'); if (way < 0 && amount > C.saved(st, g)) throw new Error(`There’s only ${m(C.saved(st, g))} in it.`);
       const c = C.current(st), old = c.done[g.id] && st.glog.find(l => l.id === c.done[g.id]);
-      if (way > 0 && v.check) { if (old) old.amount += amount; else C.setAside(st, g.id, amount, today); } else st.glog.push({ id: C.newId(), goal: g.id, date: today, amount: amount * way });
+      if (way > 0 && v.check) { if (old) old.amount += amount; else C.setAside(st, g.id, amount, today); } else st.glog.push({ id: C.newId(), goal: g.id, date: today, amount: amount * way, src: 'other' });
       done(C.saved(st, g) >= g.target ? `${g.name}: you reached it!` : 'Saved.');
     } });
 }
@@ -376,18 +477,42 @@ function debtForm(d) {
     } });
 }
 function settings() {
-  const how = p => ({ weekly: 'Every ' + DAYS[p.dow], biweekly: 'Every other ' + (p.next ? DAYS[C.dowOf(p.next)] : 'week'), twice: 'Twice a month', monthly: 'Once a month' })[p.freq];
-  return `${heading('Paychecks')}${st.paychecks.length ? `<div class="card">${st.paychecks.map(p => `<button class="row" data-act="pay" data-id="${p.id}"><span><b>${esc(p.name)}</b><small>${how(p)}</small></span><span class="num">${m(p.amount)}</span></button>`).join('')}</div>` : ''}${btn('paynew', 'Add a paycheck', 'ghost')}
-    ${heading('Backup')}<p class="muted small">Your budget is only on this phone. A backup file lets you get it back if the phone is lost, or move it to a new one. Keep the file private; it has your amounts in it.${st.lastBackup ? ` Last backup: ${md(st.lastBackup)}.` : ''}</p>${example ? '' : btn('backup', 'Save a backup file', 'ghost')}${btn('restore', 'Restore from a backup', 'ghost')}${store.get(KEY_UNDO) ? btn('unrestore', 'Undo the last restore', 'ghost') : ''}
-    ${heading('About')}<p class="muted small">Lamplight Budget ${APP_VERSION}. No account, ads or tracking, and nothing you enter leaves this phone unless you share a backup. It doesn’t connect to your bank.</p><p class="muted small">To put it on your home screen: on iPhone, tap Share, then Add to Home Screen. On Android, open the browser menu, then Add to Home screen.</p>${sureBtn('erase', 'Erase everything', '')}`;
+  const how = p => ({ weekly: 'Every ' + DAYS[p.dow], gig: 'No set payday', biweekly: 'Every other ' + (p.next ? DAYS[C.dowOf(p.next)] : 'week'), twice: 'Twice a month', monthly: 'Once a month' })[p.freq] + (p.varies ? ' · changes' : '');
+  return `${heading('Pay')}${st.paychecks.length ? `<div class="card">${st.paychecks.map(p => `<button class="row" data-act="pay" data-id="${p.id}"><span><b>${esc(p.name)}</b><small>${how(p)}</small></span><span class="num">${m(p.amount)}</span></button>`).join('')}</div>` : ''}${btn('paynew', 'Add pay', 'ghost')}
+    ${GOOGLE && !example ? googleCard() : ''}${heading('Backup file')}<p class="muted small">${linked() ? 'An extra copy you keep yourself.' : 'Your budget is only on this phone.'} A backup file lets you get it back if the phone is lost, or move it to a new one. Keep the file private; it has your amounts in it.${st.lastBackup ? ` Last backup: ${md(st.lastBackup)}.` : ''}</p>${example ? '' : btn('backup', 'Save a backup file', 'ghost')}${btn('restore', 'Restore from a backup', 'ghost')}${store.get(KEY_UNDO) ? btn('unrestore', 'Undo the last restore', 'ghost') : ''}
+    ${heading('About')}<p class="muted small">Lamplight Budget ${APP_VERSION}. No ads or tracking, and it doesn’t connect to your bank. Your budget goes nowhere except your own Google Drive, and only if you sign in. <a href="privacy.html">Privacy</a></p><p class="muted small">To put it on your home screen: on iPhone, tap Share, then Add to Home Screen. On Android, open the browser menu, then Add to Home screen.</p>${sureBtn('erase', 'Erase everything', '')}`;
 }
+function googleCard() {
+  const l = linked();
+  return heading('Google backup and sharing') + (l ? `<p class="small"><span class="good">On</span>, in ${esc(l.email || 'your Google Drive')}. ${l.at ? `Last saved ${esc(new Date(l.at).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' }))}.` : ''}</p>${syncReady() ? btn('syncnow', 'Save now', 'ghost') : btn('google', 'Sign in again')}<p class="muted small">To share it, sign in with this same Google account on the other phone.</p>${btn('unlink', 'Turn off on this phone', 'ghost')}`
+    : `<p class="muted small">Backs up on its own to a file in your Google Drive. <b>Sharing with your spouse?</b> Make one Google account for the family and both sign in with it. On your own? Use the account you have.</p>${btn('google', 'Sign in with Google')}`);
+}
+let syncing = false;
+async function syncNow(tell) {
+  if (example || blocked || syncing || !linked() || !syncReady()) return; syncing = true;
+  try {
+    const before = JSON.stringify(st), got = await sync(st, today, started()); if (got.ask) { chooseBudget(got.ask); return; }
+    if (JSON.stringify(st) !== before) { save.t = setTimeout(syncNow, 500); }          // changed while it was saving: go again
+    else if (got.state && JSON.stringify(got.state) !== before) { st = got.state; if (st.paychecks.length || st.periods.length) C.replan(st, today); store.set(KEY, JSON.stringify(st)); if (!sheet) render(); else sheet.stale = true; }
+    if (tell === true) { closeSheet(); render(); toast('Saved to Google Drive.'); }
+  } catch (e) { if (e.message === 'signin') { if (!sheet) render(); } else if (e.message === 'newer') toast('The other phone has a newer version of this app. Close and reopen this one to update.'); else if (tell === true) toast(navigator.onLine ? 'Google Drive didn’t answer. It will try again.' : 'No signal. It will save when you’re back online.'); }
+  finally { syncing = false; }
+}
+/** First sign-in on a phone that already has a budget, when the account has one too. */
+function chooseBudget(theirs) {
+  openSheet({ title: 'Two budgets', body: `<p>This Google account already has a budget (${plural(theirs.paychecks.length, 'paycheck')}, ${plural(theirs.bills.filter(b => !b.paid).length, 'bill')} to pay), and this phone has its own.</p>${btn('usetheirs', 'Use the one in Google')}${btn('usemine', 'Replace it with this phone’s', 'ghost')}<p class="muted small">If you’re joining your family’s budget, use the one in Google. This phone’s is kept in Settings in case you want it back.</p>` });
+  acts.usetheirs = async () => { store.set(KEY_UNDO, JSON.stringify(st)); st = theirs; store.set(KEY, JSON.stringify(st)); await settle(theirs); };
+  acts.usemine = async e => { if (sure(e, 'Tap again. This changes it for everyone sharing it')) await settle(theirs); };
+  const settle = async base => { syncing = false; const mine = JSON.parse(JSON.stringify(st)); closeSheet(); render(); try { await sync(mine, today, true, base, true); toast('Shared budget is on.'); render(); } catch { toast('That didn’t finish. It will try again.'); } };
+}
+function give(name, text, type) { const a = document.createElement('a'), url = URL.createObjectURL(new Blob([text], { type })); a.href = url; a.download = name; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 60000); }
 async function backup() {
   if (example) return;
   const name = `lamplight-budget-${today}.json`, text = JSON.stringify({ ...st, lastBackup: today }, null, 1);
   const file = new File([text], name, { type: 'application/json' }), touch = matchMedia('(pointer:coarse)').matches;
   let shared = false;
   if (touch && navigator.canShare?.({ files: [file] })) { try { await navigator.share({ files: [file], title: name }); shared = true; } catch (e) { if (e.name === 'AbortError') return; } }
-  if (!shared) { const a = document.createElement('a'), url = URL.createObjectURL(file); a.href = url; a.download = name; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 60000); }
+  if (!shared) give(name, text, 'application/json');
   st.lastBackup = today; done('Backup saved.');
 }
 function restore() {
@@ -407,17 +532,18 @@ function restore() {
 document.addEventListener('click', e => {
   const el = e.target.closest('button'); if (!el) return;
   if (el.dataset.tab) { tab = el.dataset.tab; at = 0; render(); scrollTo(0, 0); return; }
-  if (el.dataset.v !== undefined) { const g = el.closest('[data-pick]'); g.querySelector('input').value = el.dataset.v; g.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', b === el)); sync(); return; }
-  if (el.dataset.sw) { const on = el.getAttribute('aria-checked') !== 'true'; el.setAttribute('aria-checked', on); el.querySelector('input').value = on ? 1 : ''; sync(); return; }
+  if (el.dataset.v !== undefined) { const g = el.closest('[data-pick]'); g.querySelector('input').value = el.dataset.v; g.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', b === el)); sync2(); return; }
+  if (el.dataset.set) { const f = $(`.sheet [name="${el.dataset.set}"]`); f.value = el.dataset.val; sync2(); return; }
+  if (el.dataset.sw) { const on = el.getAttribute('aria-checked') !== 'true'; el.setAttribute('aria-checked', on); el.querySelector('input').value = on ? 1 : ''; sync2(); return; }
   if (el.dataset.act) acts[el.dataset.act](el, el.dataset.id);
 });
-document.addEventListener('input', () => { if (sheet) sync(); });
+document.addEventListener('input', () => { if (sheet) sync2(); });
 document.addEventListener('submit', e => { e.preventDefault(); if (!sheet?.submit) return; try { sheet.submit(vals()); } catch (x) { const p = $('.sheet .err'); if (!p) throw x; p.textContent = x.message; p.scrollIntoView({ block: 'nearest' }); } });
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && sheet) closeSheet(); });
 document.addEventListener('pointerdown', e => { if (e.target.classList?.contains('layer') && !sheet?.save) { e.preventDefault(); closeSheet(); } });
 
 /* ===== Staying current ===== */
-document.addEventListener('visibilitychange', () => { if (document.hidden || sheet) return; const t = C.localToday(); if (t !== today) { today = t; at = 0; render(); save(); } });
+document.addEventListener('visibilitychange', () => { if (document.hidden) { if (linked()) syncNow(); return; } if (sheet) return; syncNow(); const t = C.localToday(); if (t !== today) { today = t; at = 0; render(); save(); } });
 window.addEventListener('storage', e => { if (e.key === KEY && !example) { closeSheet(); load(); at = 0; render(); } });     // changed in another tab
 let updateReady = false;
 if ('serviceWorker' in navigator) {
@@ -425,4 +551,7 @@ if ('serviceWorker' in navigator) {
   navigator.serviceWorker.addEventListener('controllerchange', () => { if (!had) return; updateReady = true; if (!sheet && !example) location.reload(); });
   navigator.serviceWorker.register('sw.js').catch(() => {});
 }
-load(); render();
+load(); render(); syncNow();
+// Google's permission lasts an hour. Renew it without asking when the app opens; an iPhone home-screen app can't do that smoothly, so there it's a tap.
+if (linked() && !syncReady() && navigator.onLine && !navigator.standalone && !sessionStorage.getItem('lb_quiet')) { sessionStorage.setItem('lb_quiet', '1'); connect(true); }
+window.addEventListener('online', () => syncNow());

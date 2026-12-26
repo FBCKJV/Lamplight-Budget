@@ -64,3 +64,9 @@ p{ margin:.5rem 0; } .card.pad>:first-child{ margin-top:0; } .card.pad>:last-chi
 [hidden]{ display:none!important; }
 .group{ font-weight:700; color:var(--ink2); margin:1.2rem .15rem .5rem; }
 .links{ display:flex; gap:.7rem; margin-top:.8rem; } .links .btn+.btn{ margin-top:0; }
+.scan{ display:flex; justify-content:center; align-items:center; gap:.6rem; margin-bottom:1.1rem; }
+.quick{ display:grid; grid-template-columns:minmax(0,1fr) minmax(0,38%); align-items:center; gap:.8rem; margin-bottom:.6rem; } .quick .in{ min-width:0; font:600 1.2rem var(--display); }
+.shot{ display:block; width:100%; max-height:38dvh; object-fit:contain; object-position:top; background:var(--well); border-radius:.85rem; margin-bottom:1rem; } .chips.found{ margin:-.6rem 0 1.15rem; }
+a{ color:inherit; } #print{ display:none; }
+@media print{ :root{ color-scheme:light; } body{ background:#fff; color:#000; font-size:11pt; } #app,#tabs,#layers,#toast{ display:none!important; } #print{ display:block; } @page{ margin:.6in; }
+  #print h1{ font-size:18pt; margin:0 0 8pt; } #print h2{ font-size:12.5pt; margin:14pt 0 4pt; break-after:avoid; } #print table{ width:100%; border-collapse:collapse; } #print table.tot{ width:55%; } #print td,#print th{ border-bottom:.5pt solid #888; padding:3.5pt 4pt; text-align:left; } #print th:first-child{ width:14%; } #print .n{ text-align:right; font-variant-numeric:tabular-nums; } #print tr{ break-inside:avoid; } #print tfoot td{ font-weight:700; border-bottom:0; } }

@@ -7,13 +7,18 @@ Plain HTML, CSS and JavaScript modules on GitHub Pages: no framework, no build s
 |---|---|
 | `js/core.js` | All the money math. No screen code. Everything here is tested |
 | `js/app.js` | The screens, forms, saving, backup and restore |
+| `js/scan.js`, `scan/` | Reads bills and receipts on the phone (Tesseract.js 7). `parse()` turns the words into an amount, date and name |
+| `js/sync.js`, `js/config.js` | The budget file in the person's own Google Drive. `config.js` holds the Google client ID; while it's empty, all of it is hidden |
+| `privacy.html` | Google requires this page. Keep it true |
 | `index.html`, `style.css` | The page and Lamplight's look (light and dark) |
 | `sw.js` | Keeps the app on the phone for no-signal use |
-| `tools/` | `check-core.js`, `check-app.js`, `make-icons.js` |
+| `tools/` | `check-core.js`, `check-scan.js`, `check-app.js`, `make-icons.js` |
 
 ## Rules
 - **Free only.** No subscriptions, paid APIs, ads or tracking.
-- **Nothing leaves the phone.** The page's security policy blocks every outside address. Don't loosen it without asking.
+- **Nothing leaves the phone except to the person's own Google Drive.** The page's security policy blocks every other address. Don't loosen it, or ask Google for more than `drive.file`, without asking.
+- **Sharing means one family Google account** that everyone signs in with. It's the same account Lamplight runs in, so Lamplight can read the same file.
+- Records two phones could both make (next bill, a payday's pay, a set-aside) get their id from `tie()`, so merging keeps one.
 - **Never commit real amounts, names or a backup file.** The example family is Dad, Mom and Sam.
 - **Every deploy: raise the number in `CACHE` in `sw.js`**, or phones keep the old copy. New files go in `SHELL` too.
 - `sw.js` may only delete caches starting `lamplight-budget-v`: the Bible and Hymns keep offline files on the same address.
@@ -22,5 +27,5 @@ Plain HTML, CSS and JavaScript modules on GitHub Pages: no framework, no build s
 - Money is whole cents. Dates are `yyyy-mm-dd` text.
 - **Don't simplify the pay logic to one schedule.** Two people paid every two weeks on opposite weeks must keep working.
 - Past paychecks are never recalculated. Changing a paycheck or an amount affects the current one and later.
-- Bill fields match Lamplight's (`name, amount, due, payOn, grace, every, autopay, paid, paidOn`), except that amounts here are in cents, so the two can be linked later. Linking is the planned next step and isn't built.
-- Smallest change that fully solves it. Run both check scripts before every push.
+- Bill fields match Lamplight's (`name, amount, due, payOn, grace, every, autopay, paid, paidOn`), except that amounts here are in cents, so Lamplight can use the same data. Planned next: this whole budget takes the place of Lamplight's Bills tab, reading the same Drive file, with due dates still on the calendar. Not built yet.
+- Smallest change that fully solves it. Run all three check scripts before every push.
