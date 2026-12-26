@@ -24,3 +24,6 @@ node tools/check-app.js           # the real app in a phone-size browser (needs 
 Fonts: Literata and Atkinson Hyperlegible, SIL Open Font License (see `fonts/`).
 Scanner: Tesseract.js 7 and its English data, Apache 2.0 and MIT (see `scan/`).
 Scanner: Tesseract, Apache 2.0 (see `scan/`).
+
+## Inside Lamplight
+A family that uses [Lamplight](https://github.com/coonfamilycalander-gif/Lamplight) can put this app in its Bills tab. `js/home.js` handles that: the page runs in a frame with `?lamplight`, never signs in to Google, and gets and saves the shared file through Lamplight. Check the link with `node tools/check-lamplight.js <path to Lamplight>`.

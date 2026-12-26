@@ -30,3 +30,4 @@ Plain HTML, CSS and JavaScript modules on GitHub Pages: no framework, no build s
 - Past paychecks are never recalculated. Changing a paycheck or an amount affects the current one and later.
 - Bill fields match Lamplight's (`name, amount, due, payOn, grace, every, autopay, paid, paidOn`), except that amounts here are in cents, so Lamplight can use the same data. Planned next: this whole budget takes the place of Lamplight's Bills tab, reading the same Drive file, with due dates still on the calendar. Not built yet.
 - Smallest change that fully solves it. Run all three check scripts before every push.
+- **Lamplight runs this app in its Bills tab and pays bills in the same file** (`budgetPay_` in its `Code.gs`). After changing `payBill`, `unpayBill`, `tie`, the shape of a bill, `sync.js` or `home.js`, run `node tools/check-lamplight.js <path to Lamplight>`. Raising `VERSION` in `core.js` makes Lamplight refuse the file until families update their script.

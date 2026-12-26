@@ -2,10 +2,11 @@
 import * as C from './core.js';
 import { CLIENT_ID } from './config.js';
 import * as S from './scan.js';
+import { inside, keyOf, ask } from './home.js';
 import { sync, connect, disconnect, linked, syncReady, signInNote, forgetBase, reunite } from './sync.js';
-const APP_VERSION = '1.3';
+const APP_VERSION = '1.4';
 const GOOGLE = !!CLIENT_ID;
-const KEY = 'lb_budget_v1', KEY_UNDO = 'lb_before_restore', KEY_BAD = 'lb_unreadable', KEY_STEPS = 'lb_steps_hidden', KEY_DAYS = 'lb_days';
+const [KEY, KEY_UNDO, KEY_BAD, KEY_STEPS, KEY_DAYS] = ['lb_budget_v1', 'lb_before_restore', 'lb_unreadable', 'lb_steps_hidden', 'lb_days'].map(keyOf);
 const $ = s => document.querySelector(s), m = C.money;
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const sum = (a, f) => a.reduce((t, x) => t + f(x), 0);
@@ -90,12 +91,13 @@ function render() {
   $('#main').innerHTML = banner() + ({ plan: planScreen, bills: billsScreen, spending: spendingScreen, goals: goalsScreen })[tab]();
 }
 function welcome() {
+  if (inside && !linked().at) return `<div class="hello"><img src="icons/icon-192.png" alt=""><h2>${trouble ? 'The budget didn’t open' : 'Opening your budget…'}</h2>${trouble ? `<p class="muted">${esc(trouble)}</p>` : ''}</div>${trouble ? btn('syncnow', 'Try again') : ''}`;
   const bad = store.get(KEY_BAD) ? '<p class="bad">The saved budget on this phone couldn’t be read. If you have a backup file, restore it below.</p>' : '';
   return `<div class="hello"><img src="icons/icon-192.png" alt=""><h2>Know what’s left from every paycheck</h2><p class="muted">Plan your bills, spending, savings and debts one paycheck at a time. No ads, and private to you.</p>${bad}</div>
     ${startButtons()}<div class="group">Already have one?</div>${btn('lamplight', 'Bring in from Lamplight', 'ghost')}${btn('restore', 'Restore a backup file', 'ghost')}<div class="group">Just looking?</div>${btn('example', 'See an example', 'ghost')}`;
 }
 function startButtons() {
-  const l = linked();
+  const l = linked(); if (inside) return btn('paynew', 'Start my budget');
   if (l) return `<div class="card pad" style="margin-bottom:.8rem"><p>${l.at ? `<span class="good">Signed in</span>${l.email ? ' as ' + esc(l.email) : ''}. No budget is saved in that account. If you expected yours, you may have picked a different account: tap Use another account.` : 'Checking your Google Drive for a budget…'}</p></div>${syncReady() ? '' : btn('google', 'Sign in again')}${btn('paynew', 'Start my budget', syncReady() ? '' : 'ghost')}${l.at ? btn('switch', 'Use another account', 'ghost') : ''}`;
   if (!GOOGLE) return btn('paynew', 'Start my budget');
   return `${btn('google', 'Sign in with Google')}<p class="muted small under">Backs up to your own Google Drive, and opens on any phone you sign in on. If Google shows an error, close the app and sign in again.</p>${btn('family', 'Sharing with your spouse?', 'ghost')}${btn('paynew', 'Just use this phone', 'ghost')}<p class="muted small under">No account needed. You can sign in later.</p>`;
@@ -214,7 +216,7 @@ let sheet = null, back = null, opened = '';
 /* The phone's Back button steps out one level at a time: a form, then a screen, then the example, then the app. */
 let depth = history.state?.lb || 0;
 const levels = () => (example ? 1 : 0) + (tab !== 'plan' || at ? 1 : 0) + (sheet ? 1 : 0);
-function arm() { while (depth < levels()) history.pushState({ lb: ++depth }, ''); }
+function arm() { if (inside) return; while (depth < levels()) history.pushState({ lb: ++depth }, ''); }
 function openSheet(o) {
   if (!sheet) { const d = document.activeElement?.dataset || {}; back = d.act ? `[data-act="${d.act}"]${d.id ? `[data-id="${d.id}"]` : ''}` : ''; }
   sheet = o; $('#toast').classList.remove('on');
@@ -284,7 +286,9 @@ const acts = {
   spendview: (e, k) => { spendView = k; repMonth = 0; render(); scrollTo(0, 0); $(`[data-act=spendview][data-id=${k}]`).focus(); }, month: (e, d) => { repMonth += +d; render(); },
   print: () => printSheet(repFor(repMonth)), printblank: () => printSheet(null), csv: () => { const r = repFor(repMonth); r.spends = r.spends.map(x => ({ ...x, cat: st.envelopes.find(e => e.id === x.env)?.name || 'Other' })); give(`expenses-${r.from.slice(0, 7)}.csv`, C.csv(r), 'text/csv'); },
   scan: (e, id) => scanPick(id), snap: () => scanFile(true), choose: () => scanFile(false),
-  google: () => connect(), switch: () => { disconnect(); connect(); }, unlink: () => { disconnect(); done('This phone is no longer linked. The budget is still here and in your Google Drive.'); }, syncnow: () => syncNow(true),
+  google: () => connect(), switch: () => { disconnect(); connect(); }, unlink: () => { disconnect(); done('This phone is no longer linked. The budget is still here and in your Google Drive.'); }, syncnow: () => { trouble = ''; if (inside && !linked().at) render(); syncNow(!inside || !!linked().at); },
+  leave: () => openSheet({ title: 'Go back to the old Bills page?', body: `<p>The Bills tab, calendar and board go back to the bills Lamplight had before you switched. Anything paid or added since then isn’t in them.</p><p>This budget isn’t deleted. It stays in Google Drive and in the Lamplight Budget app.</p><p class="err"></p>${btn('leaveyes', 'Go back', 'ghost')}` }),
+  leaveyes: async e => { e.disabled = true; e.textContent = 'Switching…'; try { await ask('leave'); } catch (x) { e.disabled = false; e.textContent = 'Go back'; toast(x.say || 'That didn’t work. Try again.'); } },
   envstart: () => openSheet({ title: 'Set up spending', save: 'Save', body: `<p class="muted">Fill in what you’d like to set aside from each paycheck. Skip any you don’t need.</p>${STARTERS.filter(([, n]) => !st.envelopes.some(x => !x.gone && x.name === n)).map(([i, n]) => `<label class="quick"><span>${i} ${n}</span><input class="in" name="${n}" inputmode="decimal" placeholder="$0" maxlength="10" aria-label="${n} amount"></label>`).join('')}<p class="muted small">You can change these, use a percent for giving, or add your own afterward.</p>`,
     submit: v => { const add = []; for (const [i, n] of STARTERS) if (v[n] && C.parseMoney(v[n]) !== 0) add.push({ id: C.newId(), name: n, icon: i, amount: need(v[n], `an amount for ${n}`), pct: null, roll: false, track: false, gone: false }); if (!add.length) throw new Error('Fill in at least one.'); st.envelopes.push(...add); C.replan(st, today); done('Saved.'); } }),
   paynew: () => payForm(), pay: (e, id) => payForm(find('paychecks', id)),
@@ -515,14 +519,15 @@ function settings() {
   const how = p => ({ weekly: 'Every ' + DAYS[p.dow], gig: 'No set payday', biweekly: 'Every other ' + (p.next ? DAYS[C.dowOf(p.next)] : 'week'), twice: 'Twice a month', monthly: 'Once a month' })[p.freq] + (p.varies ? ' · changes' : '');
   return `${heading('Pay')}${st.paychecks.length ? `<div class="card">${st.paychecks.map(p => `<button class="row" data-act="pay" data-id="${p.id}"><span><b>${esc(p.name)}</b><small>${how(p)}</small></span><span class="num">${m(p.amount)}</span></button>`).join('')}</div>` : ''}${btn('paynew', 'Add pay', 'ghost')}
     ${GOOGLE && !example ? googleCard() : ''}${heading('Backup file')}<p class="muted small">${linked() ? 'An extra copy you keep yourself.' : 'Your budget is only on this phone.'} A backup file lets you get it back if the phone is lost, or move it to a new one. Keep the file private; it has your amounts in it.${st.lastBackup ? ` Last backup: ${md(st.lastBackup)}.` : ''}</p>${example ? '' : btn('backup', 'Save a backup file', 'ghost')}${btn('restore', 'Restore from a backup', 'ghost')}${btn('lamplight', 'Bring in from Lamplight', 'ghost')}${store.get(KEY_UNDO) ? btn('unrestore', 'Undo the last restore', 'ghost') : ''}
-    ${heading('About')}<p class="muted small">Lamplight Budget ${APP_VERSION}. No ads or tracking, and it doesn’t connect to your bank. Your budget goes nowhere except your own Google Drive, and only if you sign in. <a href="privacy.html">Privacy</a></p><p class="muted small">To put it on your home screen: on iPhone, tap Share, then Add to Home Screen. On Android, open the browser menu, then Add to Home screen.</p>${days().length ? btn('days', 'Go back to an earlier day', 'ghost') : ''}${sureBtn('erase', 'Erase everything', '')}`;
+    ${heading('About')}<p class="muted small">Lamplight Budget ${APP_VERSION}. No ads or tracking, and it doesn’t connect to your bank. Your budget goes nowhere except your own Google Drive, and only if you sign in. <a href="privacy.html">Privacy</a></p><p class="muted small">To put it on your home screen: on iPhone, tap Share, then Add to Home Screen. On Android, open the browser menu, then Add to Home screen.</p>${days().length ? btn('days', 'Go back to an earlier day', 'ghost') : ''}${inside ? '' : sureBtn('erase', 'Erase everything', '')}`;
 }
 function googleCard() {
   const l = linked();
+  if (inside) return `${heading('Shared budget')}<p class="small"><span class="good">On</span>. Kept in your family’s Google Drive, and shared with the Lamplight Budget app, the calendar and the board.${l.at ? ` Last saved ${esc(new Date(l.at).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' }))}.` : ''}</p>${btn('syncnow', 'Save now', 'ghost')}${btn('leave', 'Go back to the old Bills page', 'ghost')}`;
   return heading('Google backup and sharing') + (l ? `<p class="small"><span class="good">On</span>, in ${esc(l.email || 'your Google Drive')}. ${l.at ? `Last saved ${esc(new Date(l.at).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' }))}.` : ''}</p>${syncReady() ? btn('syncnow', 'Save now', 'ghost') : btn('google', 'Sign in again')}<p class="muted small">To share it, sign in with this same Google account on the other phone.</p>${btn('unlink', 'Turn off on this phone', 'ghost')}`
     : `<p class="muted small">Backs up on its own to a file in your Google Drive. <b>Sharing with your spouse?</b> Sign in with the same Google account on both phones.</p>${btn('google', 'Sign in with Google')}${btn('family', 'How to make a family account', 'ghost')}`);
 }
-let syncing = false;
+let syncing = false, trouble = '';
 async function syncNow(tell) {
   if (example || blocked || syncing || !linked() || !syncReady()) return; syncing = true;
   try {
@@ -534,7 +539,8 @@ async function syncNow(tell) {
     else if (got.state && JSON.stringify(got.state) !== before) { st = got.state; store.set(KEY, JSON.stringify(st)); if (st.paychecks.length || st.periods.length) C.replan(st, today); store.set(KEY, JSON.stringify(st)); keepDay(); if (!sheet) render(); else sheet.stale = true; }
     else if (!sheet && !started()) render();
     if (tell === true) { closeSheet(); render(); toast('Saved to Google Drive.'); }
-  } catch (e) { if (!linked()?.at) tell = true; if (e.message === 'signin') { if (!sheet) render(); } else if (e.message === 'newer') toast('The other phone has a newer version of this app. Close and reopen this one to update.'); else if (tell === true) toast(navigator.onLine ? 'Google Drive didn’t answer. It will try again.' : 'No signal. It will save when you’re back online.'); }
+  } catch (e) { if (inside) { const say = e.say || (navigator.onLine ? 'Lamplight didn’t answer.' : 'No signal right now.'); if (!linked().at) { trouble = say; if (!sheet) render(); } else if (tell === true || e.say) toast(say); return; }
+    if (!linked()?.at) tell = true; if (e.message === 'signin') { if (!sheet) render(); } else if (e.message === 'newer') toast('The other phone has a newer version of this app. Close and reopen this one to update.'); else if (tell === true) toast(navigator.onLine ? 'Google Drive didn’t answer. It will try again.' : 'No signal. It will save when you’re back online.'); }
   finally { syncing = false; }
 }
 /** First sign-in on a phone that already has a budget, when the account has one too. */
@@ -602,5 +608,5 @@ if ('serviceWorker' in navigator) {
 }
 load(); render(); syncNow(); if (signInNote) toast(signInNote);
 // Google's permission lasts an hour. Renew it without asking when the app opens; an iPhone home-screen app can't do that smoothly, so there it's a tap.
-if (linked() && !syncReady() && navigator.onLine && !navigator.standalone && !sessionStorage.getItem('lb_quiet')) { sessionStorage.setItem('lb_quiet', '1'); connect(true); }
-window.addEventListener('online', () => syncNow());
+if (!inside && linked() && !syncReady() && navigator.onLine && !navigator.standalone && !sessionStorage.getItem('lb_quiet')) { sessionStorage.setItem('lb_quiet', '1'); connect(true); }
+window.addEventListener('online', () => syncNow()); window.addEventListener('lamplight-wake', () => { if (!sheet) syncNow(); });
