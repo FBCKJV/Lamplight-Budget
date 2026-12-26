@@ -2,10 +2,10 @@
 import * as C from './core.js';
 import { CLIENT_ID } from './config.js';
 import * as S from './scan.js';
-import { sync, connect, disconnect, linked, syncReady, signInNote } from './sync.js';
-const APP_VERSION = '1.2';
+import { sync, connect, disconnect, linked, syncReady, signInNote, forgetBase, reunite } from './sync.js';
+const APP_VERSION = '1.3';
 const GOOGLE = !!CLIENT_ID;
-const KEY = 'lb_budget_v1', KEY_UNDO = 'lb_before_restore', KEY_BAD = 'lb_unreadable', KEY_STEPS = 'lb_steps_hidden';
+const KEY = 'lb_budget_v1', KEY_UNDO = 'lb_before_restore', KEY_BAD = 'lb_unreadable', KEY_STEPS = 'lb_steps_hidden', KEY_DAYS = 'lb_days';
 const $ = s => document.querySelector(s), m = C.money;
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const sum = (a, f) => a.reduce((t, x) => t + f(x), 0);
@@ -22,21 +22,25 @@ let today = C.localToday(), st, tab = 'plan', at = 0, billView = 'due', spendVie
 const store = { get(k) { try { return localStorage.getItem(k); } catch { return null; } }, set(k, v) { try { localStorage.setItem(k, v); return true; } catch { return false; } }, del(k) { try { localStorage.removeItem(k); } catch { /* nothing to remove */ } } };
 function load() {
   const raw = store.get(KEY); blocked = '';
-  if (!raw) { st = C.blank(today); return; }
+  if (!raw) { st = C.blank(today); if (linked()) reunite(); return; }
   try { st = C.clean(JSON.parse(raw), today); }
   catch (e) {
     st = C.blank(today);
     if (e.message === 'newer') blocked = 'This budget was saved by a newer version of the app. Close the app, get online, and open it again to update.';
-    else store.set(KEY_BAD, raw);       // keep the unreadable copy instead of losing it
+    else { store.set(KEY_BAD, raw); if (linked()) reunite(); }       // keep the unreadable copy instead of losing it
   }
   if (st.paychecks.length || st.periods.length) C.rollForward(st, today);
+  keepDay();
 }
+/** One copy a day of the budget as it was when first opened, for the last five days it was used. */
+const days = () => { try { const d = JSON.parse(store.get(KEY_DAYS)); return Array.isArray(d) ? d : []; } catch { return []; } };
+function keepDay() { if (example || blocked || !C.hasAny(st)) return; const d = days(); if (d[0]?.d === today) return; store.set(KEY_DAYS, JSON.stringify([{ d: today, st }, ...d].slice(0, 5))); }
 function save() {
-  if (example || blocked) return;
+  if (example || blocked) return; keepDay();
   if (!store.set(KEY, JSON.stringify(st))) toast('Not saved: this phone’s storage is full or turned off for this site.');
   if (linked()) { clearTimeout(save.t); save.t = setTimeout(syncNow, 2500); }
 }
-const started = () => st.paychecks.length || st.bills.length || st.envelopes.length || st.goals.length || st.debts.length || st.spends.length;
+const started = () => C.hasAny(st);
 function done(msg) { save(); closeSheet(); render(); if (msg) toast(msg); }
 
 /* ===== Small pieces ===== */
@@ -92,9 +96,9 @@ function welcome() {
 }
 function startButtons() {
   const l = linked();
-  if (l) return `<div class="card pad" style="margin-bottom:.8rem"><p>${l.at ? `<span class="good">Signed in</span>${l.email ? ' as ' + esc(l.email) : ''}. No budget is saved there yet, so start one here.` : 'Checking your Google Drive for a budget…'}</p></div>${syncReady() ? '' : btn('google', 'Sign in again')}${btn('paynew', 'Start my budget', syncReady() ? '' : 'ghost')}`;
+  if (l) return `<div class="card pad" style="margin-bottom:.8rem"><p>${l.at ? `<span class="good">Signed in</span>${l.email ? ' as ' + esc(l.email) : ''}. No budget is saved in that account. If you expected yours, you may have picked a different account: tap Use another account.` : 'Checking your Google Drive for a budget…'}</p></div>${syncReady() ? '' : btn('google', 'Sign in again')}${btn('paynew', 'Start my budget', syncReady() ? '' : 'ghost')}${l.at ? btn('switch', 'Use another account', 'ghost') : ''}`;
   if (!GOOGLE) return btn('paynew', 'Start my budget');
-  return `${btn('google', 'Sign in with Google')}<p class="muted small under">Backs up to your own Google Drive, and opens on any phone you sign in on.</p>${btn('family', 'Sharing with your spouse?', 'ghost')}${btn('paynew', 'Just use this phone', 'ghost')}<p class="muted small under">No account needed. You can sign in later.</p>`;
+  return `${btn('google', 'Sign in with Google')}<p class="muted small under">Backs up to your own Google Drive, and opens on any phone you sign in on. If Google shows an error, close the app and sign in again.</p>${btn('family', 'Sharing with your spouse?', 'ghost')}${btn('paynew', 'Just use this phone', 'ghost')}<p class="muted small under">No account needed. You can sign in later.</p>`;
 }
 function banner() {
   if (example) return `<div class="banner stay"><span>Example, with made-up numbers</span><button data-act="endexample">Exit</button></div>`;
@@ -280,7 +284,7 @@ const acts = {
   spendview: (e, k) => { spendView = k; repMonth = 0; render(); scrollTo(0, 0); $(`[data-act=spendview][data-id=${k}]`).focus(); }, month: (e, d) => { repMonth += +d; render(); },
   print: () => printSheet(repFor(repMonth)), printblank: () => printSheet(null), csv: () => { const r = repFor(repMonth); r.spends = r.spends.map(x => ({ ...x, cat: st.envelopes.find(e => e.id === x.env)?.name || 'Other' })); give(`expenses-${r.from.slice(0, 7)}.csv`, C.csv(r), 'text/csv'); },
   scan: (e, id) => scanPick(id), snap: () => scanFile(true), choose: () => scanFile(false),
-  google: () => connect(), unlink: () => { disconnect(); done('This phone is no longer linked. The budget is still here and in your Google Drive.'); }, syncnow: () => syncNow(true),
+  google: () => connect(), switch: () => { disconnect(); connect(); }, unlink: () => { disconnect(); done('This phone is no longer linked. The budget is still here and in your Google Drive.'); }, syncnow: () => syncNow(true),
   envstart: () => openSheet({ title: 'Set up spending', save: 'Save', body: `<p class="muted">Fill in what you’d like to set aside from each paycheck. Skip any you don’t need.</p>${STARTERS.filter(([, n]) => !st.envelopes.some(x => !x.gone && x.name === n)).map(([i, n]) => `<label class="quick"><span>${i} ${n}</span><input class="in" name="${n}" inputmode="decimal" placeholder="$0" maxlength="10" aria-label="${n} amount"></label>`).join('')}<p class="muted small">You can change these, use a percent for giving, or add your own afterward.</p>`,
     submit: v => { const add = []; for (const [i, n] of STARTERS) if (v[n] && C.parseMoney(v[n]) !== 0) add.push({ id: C.newId(), name: n, icon: i, amount: need(v[n], `an amount for ${n}`), pct: null, roll: false, track: false, gone: false }); if (!add.length) throw new Error('Fill in at least one.'); st.envelopes.push(...add); C.replan(st, today); done('Saved.'); } }),
   paynew: () => payForm(), pay: (e, id) => payForm(find('paychecks', id)),
@@ -328,8 +332,10 @@ const acts = {
       } });
   },
   paste: async () => { try { $('.sheet [name=code]').value = await navigator.clipboard.readText(); $('.sheet .err').textContent = ''; } catch { $('.sheet .err').textContent = 'Your phone didn’t allow that. Press and hold in the box, then tap Paste.'; } },
-  unrestore: () => { const raw = store.get(KEY_UNDO); if (!raw) return; try { st = C.clean(JSON.parse(raw), today); } catch { toast('That copy couldn’t be read.'); return; } store.del(KEY_UNDO); example = false; done('Your earlier budget is back.'); },
-  erase: e => { if (!sure(e, linked() ? 'Tap again to erase it from this phone. The copy in Google Drive stays' : 'Tap again to erase the whole budget from this phone')) return; [KEY, KEY_UNDO, KEY_BAD, KEY_STEPS].forEach(k => store.del(k)); disconnect(); example = false; st = C.blank(today); tab = 'plan'; at = 0; closeSheet(); render(); toast('Erased.'); },
+  unrestore: () => { const raw = store.get(KEY_UNDO); if (!raw) return; try { st = C.clean(JSON.parse(raw), today); } catch { toast('That copy couldn’t be read.'); return; } store.del(KEY_UNDO); example = false; forgetBase(); done('Your earlier budget is back.'); },
+  days: () => openSheet({ title: 'Go back to an earlier day', body: `<p class="muted">This phone keeps a copy from each day you use it, for the last five.</p><div class="card">${days().map((x, i) => `<button class="row" data-act="goday" data-id="${i}"><span><b>${day(x.d)}</b><small>${plural((x.st?.bills || []).filter(b => !b.paid).length, 'bill')} to pay, ${plural((x.st?.spends || []).length, 'purchase')}</small></span></button>`).join('') || '<div class="pad">No copies yet.</div>'}</div>` }),
+  goday: (e, i) => { let next; try { next = C.clean(days()[i].st, today); } catch { toast('That copy couldn’t be read.'); return; } offer(next); },
+  erase: e => { if (!sure(e, linked() ? 'Tap again to erase it from this phone. The copy in Google Drive stays' : 'Tap again to erase the whole budget from this phone')) return; [KEY, KEY_UNDO, KEY_BAD, KEY_STEPS, KEY_DAYS].forEach(k => store.del(k)); disconnect(); example = false; st = C.blank(today); tab = 'plan'; at = 0; closeSheet(); render(); toast('Erased.'); },
 };
 function pay(b, amount, when = today) {
   const debt = b.debt && find('debts', b.debt); C.payBill(st, b.id, when, amount);
@@ -509,7 +515,7 @@ function settings() {
   const how = p => ({ weekly: 'Every ' + DAYS[p.dow], gig: 'No set payday', biweekly: 'Every other ' + (p.next ? DAYS[C.dowOf(p.next)] : 'week'), twice: 'Twice a month', monthly: 'Once a month' })[p.freq] + (p.varies ? ' · changes' : '');
   return `${heading('Pay')}${st.paychecks.length ? `<div class="card">${st.paychecks.map(p => `<button class="row" data-act="pay" data-id="${p.id}"><span><b>${esc(p.name)}</b><small>${how(p)}</small></span><span class="num">${m(p.amount)}</span></button>`).join('')}</div>` : ''}${btn('paynew', 'Add pay', 'ghost')}
     ${GOOGLE && !example ? googleCard() : ''}${heading('Backup file')}<p class="muted small">${linked() ? 'An extra copy you keep yourself.' : 'Your budget is only on this phone.'} A backup file lets you get it back if the phone is lost, or move it to a new one. Keep the file private; it has your amounts in it.${st.lastBackup ? ` Last backup: ${md(st.lastBackup)}.` : ''}</p>${example ? '' : btn('backup', 'Save a backup file', 'ghost')}${btn('restore', 'Restore from a backup', 'ghost')}${btn('lamplight', 'Bring in from Lamplight', 'ghost')}${store.get(KEY_UNDO) ? btn('unrestore', 'Undo the last restore', 'ghost') : ''}
-    ${heading('About')}<p class="muted small">Lamplight Budget ${APP_VERSION}. No ads or tracking, and it doesn’t connect to your bank. Your budget goes nowhere except your own Google Drive, and only if you sign in. <a href="privacy.html">Privacy</a></p><p class="muted small">To put it on your home screen: on iPhone, tap Share, then Add to Home Screen. On Android, open the browser menu, then Add to Home screen.</p>${sureBtn('erase', 'Erase everything', '')}`;
+    ${heading('About')}<p class="muted small">Lamplight Budget ${APP_VERSION}. No ads or tracking, and it doesn’t connect to your bank. Your budget goes nowhere except your own Google Drive, and only if you sign in. <a href="privacy.html">Privacy</a></p><p class="muted small">To put it on your home screen: on iPhone, tap Share, then Add to Home Screen. On Android, open the browser menu, then Add to Home screen.</p>${days().length ? btn('days', 'Go back to an earlier day', 'ghost') : ''}${sureBtn('erase', 'Erase everything', '')}`;
 }
 function googleCard() {
   const l = linked();
@@ -520,9 +526,12 @@ let syncing = false;
 async function syncNow(tell) {
   if (example || blocked || syncing || !linked() || !syncReady()) return; syncing = true;
   try {
-    const before = JSON.stringify(st), got = await sync(st, today, started()); if (got.ask) { chooseBudget(got.ask); return; }
-    if (JSON.stringify(st) !== before) { save.t = setTimeout(syncNow, 500); }          // changed while it was saving: go again
-    else if (got.state && JSON.stringify(got.state) !== before) { st = got.state; if (st.paychecks.length || st.periods.length) C.replan(st, today); store.set(KEY, JSON.stringify(st)); if (!sheet) render(); else sheet.stale = true; }
+    const before = JSON.stringify(st), got = await sync(st, today, started()); if (got.ask) { if (!sheet || tell === true) chooseBudget(got.ask); return; }      // never on top of a form: it asks again at the next save
+    if (JSON.stringify(st) !== before) {          // changed while it was saving: fold that in, and go again
+      if (got.state) { st = C.merge(JSON.parse(before), st, got.state, today); store.set(KEY, JSON.stringify(st)); if (!sheet) render(); }
+      save.t = setTimeout(syncNow, 500);
+    }
+    else if (got.state && JSON.stringify(got.state) !== before) { st = got.state; store.set(KEY, JSON.stringify(st)); if (st.paychecks.length || st.periods.length) C.replan(st, today); store.set(KEY, JSON.stringify(st)); keepDay(); if (!sheet) render(); else sheet.stale = true; }
     else if (!sheet && !started()) render();
     if (tell === true) { closeSheet(); render(); toast('Saved to Google Drive.'); }
   } catch (e) { if (!linked()?.at) tell = true; if (e.message === 'signin') { if (!sheet) render(); } else if (e.message === 'newer') toast('The other phone has a newer version of this app. Close and reopen this one to update.'); else if (tell === true) toast(navigator.onLine ? 'Google Drive didn’t answer. It will try again.' : 'No signal. It will save when you’re back online.'); }
@@ -530,7 +539,8 @@ async function syncNow(tell) {
 }
 /** First sign-in on a phone that already has a budget, when the account has one too. */
 function chooseBudget(theirs) {
-  openSheet({ title: 'Two budgets', body: `<p>This Google account already has a budget (${plural(theirs.paychecks.length, 'paycheck')}, ${plural(theirs.bills.filter(b => !b.paid).length, 'bill')} to pay), and this phone has its own.</p>${btn('usetheirs', 'Use the one in Google')}${btn('usemine', 'Replace it with this phone’s', 'ghost')}<p class="muted small">If you’re joining your family’s budget, use the one in Google. This phone’s is kept in Settings in case you want it back.</p>` });
+  const what = x => `${plural(x.bills.filter(b => !b.paid).length, 'bill')} to pay, ${plural(x.spends.filter(s => !s.move).length, 'purchase')}`;
+  openSheet({ title: 'Two budgets', body: `<p>This Google account already has a budget (${what(theirs)}), and this phone has a different one (${what(st)}).</p>${btn('usetheirs', 'Use the one in Google')}${btn('usemine', 'Replace it with this phone’s', 'ghost')}<p class="muted small">If you’re joining your family’s budget, use the one in Google. This phone’s is kept in Settings in case you want it back.</p>` });
   acts.usetheirs = async () => { store.set(KEY_UNDO, JSON.stringify(st)); st = theirs; store.set(KEY, JSON.stringify(st)); await settle(theirs); };
   acts.usemine = async e => { if (sure(e, 'Tap again. This changes it for everyone sharing it')) await settle(theirs); };
   const settle = async base => { syncing = false; const mine = JSON.parse(JSON.stringify(st)); closeSheet(); render(); try { await sync(mine, today, true, base, true); toast('Shared budget is on.'); render(); } catch { toast('That didn’t finish. It will try again.'); } };
@@ -549,13 +559,22 @@ function restore() {
   const i = document.createElement('input'); i.type = 'file'; i.accept = '.json,application/json'; i.id = 'file'; i.hidden = true; document.body.append(i);
   i.onchange = async () => {
     const f = i.files[0]; i.remove(); if (!f) return; let next;
-    try { if (f.size > 2e7) throw new Error('not-ours'); next = C.clean(JSON.parse(await f.text()), today); }
-    catch (e) { toast(e.message === 'newer' ? 'That backup is from a newer version. Update this app first.' : 'That isn’t a Lamplight Budget backup file.'); return; }
-    const cur = !example && started();
-    openSheet({ title: 'Restore this backup?', save: 'Restore', body: `<p>It has ${plural(next.paychecks.length, 'paycheck')}, ${plural(next.bills.filter(b => !b.paid).length, 'bill')} to pay, ${plural(next.spends.filter(s => !s.move).length, 'purchase')}, ${plural(next.goals.length, 'goal')} and ${plural(next.debts.length, 'debt')}.</p>${cur ? '<p><b>It replaces the budget on this phone.</b> You can undo that in Settings.</p>' : ''}`,
-      submit: () => { if (cur && !store.set(KEY_UNDO, JSON.stringify(st))) throw new Error('There isn’t room to keep a copy of the current budget, so nothing was changed.'); example = false; st = next; store.del(KEY_BAD); tab = 'plan'; at = 0; done('Restored.'); } });
+    const no = why => openSheet({ title: 'That didn’t work', body: `<p>${why}</p>${btn('restore', 'Choose another file')}` });
+    openSheet({ title: 'Reading the file…', body: '<p class="muted">One moment.</p>' });
+    let text; try { if (f.size > 2e7) throw 0; text = await f.text(); } catch { no('The phone couldn’t open that file. If it’s in Google Drive, download it to the phone first, then choose the downloaded copy.'); return; }
+    try { next = C.clean(JSON.parse(text), today); }
+    catch (e) { no(e.message === 'newer' ? 'That backup is from a newer version. Close this app and open it again to update.' : `“${esc(f.name)}” isn’t a Lamplight Budget backup file. Backups are named like lamplight-budget-2026-12-26.json.`); return; }
+    if (!C.hasAny(next)) { no('That file has no budget in it. Look for an older one.'); return; }
+    offer(next);
   };
   i.click();
+}
+
+/** Shows what's in a copy before it replaces anything. */
+function offer(next) {
+  const cur = !example && started();
+  openSheet({ title: 'Restore this backup?', save: 'Restore', body: `<p>It has ${plural(next.paychecks.length, 'paycheck')}, ${plural(next.bills.filter(b => !b.paid).length, 'bill')} to pay, ${plural(next.spends.filter(s => !s.move).length, 'purchase')}, ${plural(next.goals.length, 'goal')} and ${plural(next.debts.length, 'debt')}.</p>${cur ? '<p><b>It replaces the budget on this phone.</b> You can undo that in Settings.</p>' : ''}${linked() ? '<p>You share this budget through Google, so next you may be asked which one to keep there.</p>' : ''}`,
+    submit: () => { if (cur && !store.set(KEY_UNDO, JSON.stringify(st))) throw new Error('There isn’t room to keep a copy of the current budget, so nothing was changed.'); example = false; st = next; store.del(KEY_BAD); forgetBase(); tab = 'plan'; at = 0; done('Restored.'); } });
 }
 
 /* ===== Taps ===== */

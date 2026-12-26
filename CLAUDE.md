@@ -18,6 +18,7 @@ Plain HTML, CSS and JavaScript modules on GitHub Pages: no framework, no build s
 - **Free only.** No subscriptions, paid APIs, ads or tracking.
 - **Nothing leaves the phone except to the person's own Google Drive.** The page's security policy blocks every other address. Don't loosen it, or ask Google for more than `drive.file`, without asking.
 - **Sharing means one family Google account** that everyone signs in with. It's the same account Lamplight runs in, so Lamplight can read the same file.
+- **An empty phone or an empty file never means "everything was deleted".** `sync()` takes the full side. After a restore the base is forgotten, so the person is asked instead of merged. Any change to `sync.js` needs the Google checks.
 - Records two phones could both make (next bill, a payday's pay, a set-aside) get their id from `tie()`, so merging keeps one.
 - **Never commit real amounts, names or a backup file.** The example family is Dad, Mom and Sam.
 - **Every deploy: raise the number in `CACHE` in `sw.js`**, or phones keep the old copy. New files go in `SHELL` too.

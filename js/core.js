@@ -322,6 +322,8 @@ export function report(st, from, to, today) {
   const t = { income: sum(income, w => w.amount), billed: sum(bills, b => b.amount || 0), spent: sum(spends, x => x.amount), saved: sum(st.glog.filter(l => inside(l.date)), l => l.amount), debt: sum(st.dlog.filter(l => !l.bill && inside(l.date)), l => l.amount || 0) };
   return { from, to, first, ins: income.sort((a, b) => a.date.localeCompare(b.date)), cats: cats.filter(c => c.amount).sort((a, b) => b.amount - a.amount), bills, spends: spends.sort((a, b) => a.date.localeCompare(b.date)), ...t, net: t.income - t.billed - t.spent - t.saved - t.debt };
 }
+/** Whether there's anything of the person's in it. An empty budget is never allowed to replace one that isn't. */
+export const hasAny = st => ['paychecks', 'bills', 'envelopes', 'goals', 'debts', 'spends', 'income'].some(k => st[k].length);
 export const monthStart = (v, n = 0) => { const [y, m] = v.split('-').map(Number), k = y * 12 + m - 1 + n; return `${Math.floor(k / 12)}-${String(k % 12 + 1).padStart(2, '0')}-01`; };
 /** The same numbers as a file a spreadsheet can open. */
 export function csv(rep) {
@@ -354,6 +356,15 @@ export function merge(base, mine, theirs, today) {
   }
   out.periods.sort((a, b) => a.start.localeCompare(b.start)).forEach((p, i, l) => { if (l[i + 1]) p.end = l[i + 1].start; });
   return clean(JSON.parse(JSON.stringify(out)), today);
+}
+
+/** Two copies of the same budget with no record of what they last agreed on: keep everything from both.
+    Gives back null if they don't look like the same budget. */
+export function unite(shared, mine, today) {
+  const ids = st => Object.values(st).filter(Array.isArray).flat().map(x => x.id).filter(Boolean), a = new Set(ids(shared)), b = ids(mine);
+  if (b.filter(x => a.has(x)).length < Math.min(a.size, b.length) / 3) return null;
+  const twin = x => shared.bills.some(y => y.id !== x.id && y.due === x.due && y.name.toLowerCase() === x.name.toLowerCase());
+  return merge(blank(today), shared, { ...mine, bills: mine.bills.filter(x => a.has(x.id) || !twin(x)) }, today);
 }
 
 /* ---------- Bringing bills and pay in from Lamplight ----------

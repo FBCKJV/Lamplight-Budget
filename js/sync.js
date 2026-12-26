@@ -6,6 +6,10 @@ const KEY = 'lb_google', FILE = 'Lamplight Budget (do not edit).json', API = 'ht
 const get = () => { try { return JSON.parse(localStorage.getItem(KEY)); } catch { return null; } }, set = v => localStorage.setItem(KEY, JSON.stringify(v));
 export const linked = () => CLIENT_ID ? get() : null;
 export const syncReady = () => { const l = linked(); return !!l?.token && l.exp > Date.now() + 60e3; };
+/** After a restore: what's on this phone was chosen on purpose, so it can't be merged as if it were ordinary changes. */
+export function forgetBase() { const l = get(); if (l) { delete l.base; set(l); } }
+/** This phone turned up empty, or was linked by a version before 1.3: combine at the next save, and remove nothing. */
+export function reunite() { const l = get(); if (l) { delete l.base; delete l.safe; set(l); } }
 export function disconnect() { try { localStorage.removeItem(KEY); } catch { /* nothing saved */ } }
 
 /* ---------- Signing in: a trip to Google's own page and back ---------- */
@@ -51,10 +55,12 @@ export async function sync(mine, today, has, base, force) {
   const who = (await call('drive/v3/about?fields=user(emailAddress)')).user?.emailAddress || '';
   if (l.email && l.email !== who) { delete l.base; delete l.rev; }                   // signed in to a different account: start fresh with it
   l.email = who; base ||= l.base;
+  const joinUp = has && !l.safe && l.at; if (!has || joinUp) base = null;                                                             // an empty phone takes the shared budget; it never means "everything was deleted"
   for (let turn = 0; turn < 4; turn++) {
     const f = await find(); let theirs = null, out = mine, rev = f?.headRevisionId;
     if (f) theirs = C.clean(await call(`drive/v3/files/${f.id}?alt=media`), today);
-    if (theirs && !base) { if (has) return { ask: theirs }; out = theirs; }
+    if (theirs && has && !C.hasAny(theirs)) out = mine;                                // an empty file is repaired from this phone
+    else if (theirs && !base) { if (JSON.stringify(theirs) === JSON.stringify(C.clean(mine, today))) out = theirs; else if (joinUp && C.unite(theirs, mine, today)) out = C.unite(theirs, mine, today); else if (has) return { ask: theirs }; out = theirs; }
     else if (theirs) out = force ? mine : C.merge(base, mine, theirs, today);
     else if (!has) { set({ ...get(), email: who, at: Date.now() }); return { state: null }; }
     if (!theirs || JSON.stringify(out) !== JSON.stringify(theirs)) {
@@ -62,7 +68,7 @@ export async function sync(mine, today, has, base, force) {
       await new Promise(y => setTimeout(y, 1200));                                    // if the other phone saved at the same moment, combine again
       const now = await find(); if (!now || now.headRevisionId !== rev) { base = base || out; mine = out; force = false; continue; }
     }
-    set({ ...get(), email: who, base: out, at: Date.now() }); return { state: out };
+    set({ ...get(), email: who, safe: true, base: out, at: Date.now() }); return { state: out };
   }
   throw new Error('busy');
 }
