@@ -1,6 +1,6 @@
 // Lamplight Budget: keeps the app itself on the phone so it opens with no signal.
 // The budget is never in here; it lives in localStorage. Raise the number on every deploy.
-const CACHE = 'lamplight-budget-v2';
+const CACHE = 'lamplight-budget-v3';
 const SCAN = 'lamplight-budget-scan-1';
 const SHELL = ['./', './index.html', './style.css', './js/core.js', './js/app.js', './js/scan.js', './js/sync.js', './js/config.js', './privacy.html', './manifest.json', './fonts/fonts.css', './fonts/literata.woff2',
   './fonts/atkinson-400.woff2', './fonts/atkinson-700.woff2', './icons/icon-192.png', './icons/icon-512.png', './icons/icon-maskable-512.png', './icons/apple-touch-icon.png'];

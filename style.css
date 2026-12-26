@@ -72,3 +72,4 @@ a{ color:inherit; } #print{ display:none; }
   #print h1{ font-size:18pt; margin:0 0 8pt; } #print h2{ font-size:12.5pt; margin:14pt 0 4pt; break-after:avoid; } #print table{ width:100%; border-collapse:collapse; } #print table.tot{ width:55%; } #print td,#print th{ border-bottom:.5pt solid #888; padding:3.5pt 4pt; text-align:left; } #print th:first-child{ width:14%; } #print .n{ text-align:right; font-variant-numeric:tabular-nums; } #print tr{ break-inside:avoid; } #print tfoot td{ font-weight:700; border-bottom:0; } }
 .banner.stay{ position:sticky; top:max(.5rem,env(safe-area-inset-top)); z-index:4; } .how{ margin:.2rem 0 1rem; padding-left:1.4rem; } .how li{ margin:.45rem 0; } textarea.in{ resize:none; font-size:1rem; }
 .banner button{ min-width:3.6rem; text-align:center; }
+.under{ text-align:center; margin:.45rem 1rem 1rem; } a.btn{ text-decoration:none; }

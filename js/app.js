@@ -2,8 +2,8 @@
 import * as C from './core.js';
 import { CLIENT_ID } from './config.js';
 import * as S from './scan.js';
-import { sync, connect, disconnect, linked, syncReady } from './sync.js';
-const APP_VERSION = '1.1';
+import { sync, connect, disconnect, linked, syncReady, signInNote } from './sync.js';
+const APP_VERSION = '1.2';
 const GOOGLE = !!CLIENT_ID;
 const KEY = 'lb_budget_v1', KEY_UNDO = 'lb_before_restore', KEY_BAD = 'lb_unreadable', KEY_STEPS = 'lb_steps_hidden';
 const $ = s => document.querySelector(s), m = C.money;
@@ -40,7 +40,7 @@ const started = () => st.paychecks.length || st.bills.length || st.envelopes.len
 function done(msg) { save(); closeSheet(); render(); if (msg) toast(msg); }
 
 /* ===== Small pieces ===== */
-let toastT; function toast(t) { const e = $('#toast'); e.textContent = t; e.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => e.classList.remove('on'), 4200); }
+let toastT; function toast(t) { const e = $('#toast'); e.textContent = t; e.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => e.classList.remove('on'), Math.max(4200, t.length * 65)); }
 const meter = (part, whole, cls = '') => `<div class="meter ${cls}"><i style="width:${whole > 0 ? Math.max(0, Math.min(100, part / whole * 100)).toFixed(1) : 0}%"></i></div>`;
 const btn = (act, label, cls = '', id = '') => `<button type="button" class="btn ${cls}" data-act="${act}" data-id="${esc(id)}">${label}</button>`;
 const heading = (t, right = '') => `<h3><span>${t}</span>${right ? `<span class="num">${right}</span>` : ''}</h3>`;
@@ -88,7 +88,13 @@ function render() {
 function welcome() {
   const bad = store.get(KEY_BAD) ? '<p class="bad">The saved budget on this phone couldn’t be read. If you have a backup file, restore it below.</p>' : '';
   return `<div class="hello"><img src="icons/icon-192.png" alt=""><h2>Know what’s left from every paycheck</h2><p class="muted">Plan your bills, spending, savings and debts one paycheck at a time. No account, no ads. Private to you.</p>${bad}</div>
-    ${btn('paynew', 'Start my budget')}${btn('lamplight', 'Bring in from Lamplight', 'ghost')}${btn('example', 'See an example first', 'ghost')}${GOOGLE ? btn('google', 'Open my family’s shared budget', 'ghost') : ''}${btn('restore', 'Restore a backup file', 'ghost')}`;
+    ${startButtons()}<div class="group">Already have one?</div>${btn('lamplight', 'Bring in from Lamplight', 'ghost')}${btn('restore', 'Restore a backup file', 'ghost')}<div class="group">Just looking?</div>${btn('example', 'See an example', 'ghost')}`;
+}
+function startButtons() {
+  const l = linked();
+  if (l) return `<div class="card pad" style="margin-bottom:.8rem"><p>${l.at ? `<span class="good">Signed in</span>${l.email ? ' as ' + esc(l.email) : ''}. No budget is saved there yet, so start one here.` : 'Checking your Google Drive for a budget…'}</p></div>${syncReady() ? '' : btn('google', 'Sign in again')}${btn('paynew', 'Start my budget', syncReady() ? '' : 'ghost')}`;
+  if (!GOOGLE) return btn('paynew', 'Start my budget');
+  return `${btn('google', 'Sign in with Google')}<p class="muted small under">Backs up to your own Google Drive, and opens on any phone you sign in on.</p>${btn('family', 'Sharing with your spouse?', 'ghost')}${btn('paynew', 'Just use this phone', 'ghost')}<p class="muted small under">No account needed. You can sign in later.</p>`;
 }
 function banner() {
   if (example) return `<div class="banner stay"><span>Example, with made-up numbers</span><button data-act="endexample">Exit</button></div>`;
@@ -308,6 +314,7 @@ const acts = {
     submit: v => { st.debtExtra = C.parseMoney(v.extra) === null ? 0 : need(v.extra, 'an amount', true); st.method = v.method; done('Saved.'); } }),
 
   settings: () => openSheet({ title: 'Settings', body: settings() }),
+  family: () => openSheet({ title: 'Share one budget', body: `<p>You both sign in with the <b>same</b> Google account. Use one you already share, or make a new one for the family:</p><ol class="how"><li>Tap <b>Make a family account</b> below. It opens Google’s own page.</li><li>Choose <b>For my personal use</b>, and pick an address like smithfamilyhome.</li><li>Add a phone number for recovery, so you can’t get locked out.</li><li>Come back here and sign in with it. Then do the same on the other phone.</li></ol><p class="muted small">Anyone who can sign in to that account can see the budget, so keep the password between you.</p><a class="btn ghost" href="https://accounts.google.com/signup" target="_blank" rel="noopener">Make a family account</a>${btn('google', 'Sign in with Google')}` }),
   backup, restore,
   lamplight: () => {
     openSheet({ title: 'Bring in from Lamplight', save: 'Look it over', body: `<ol class="how"><li>Open Lamplight on this phone and go to <b>Bills</b>.</li><li>Tap <b>Copy to Budget</b> at the bottom.</li><li>Come back here and paste it.</li></ol>${btn('paste', 'Paste', 'ghost')}<label class="f" style="margin-top:1rem"><span class="lbl">Or press and hold here to paste</span><textarea class="in" name="code" rows="3" autocapitalize="off" spellcheck="false"></textarea></label><p class="muted small">Your bills and pay are copied. Lamplight keeps its own, and nothing there changes.</p>`,
@@ -507,7 +514,7 @@ function settings() {
 function googleCard() {
   const l = linked();
   return heading('Google backup and sharing') + (l ? `<p class="small"><span class="good">On</span>, in ${esc(l.email || 'your Google Drive')}. ${l.at ? `Last saved ${esc(new Date(l.at).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' }))}.` : ''}</p>${syncReady() ? btn('syncnow', 'Save now', 'ghost') : btn('google', 'Sign in again')}<p class="muted small">To share it, sign in with this same Google account on the other phone.</p>${btn('unlink', 'Turn off on this phone', 'ghost')}`
-    : `<p class="muted small">Backs up on its own to a file in your Google Drive. <b>Sharing with your spouse?</b> Make one Google account for the family and both sign in with it. On your own? Use the account you have.</p>${btn('google', 'Sign in with Google')}`);
+    : `<p class="muted small">Backs up on its own to a file in your Google Drive. <b>Sharing with your spouse?</b> Sign in with the same Google account on both phones.</p>${btn('google', 'Sign in with Google')}${btn('family', 'How to make a family account', 'ghost')}`);
 }
 let syncing = false;
 async function syncNow(tell) {
@@ -516,8 +523,9 @@ async function syncNow(tell) {
     const before = JSON.stringify(st), got = await sync(st, today, started()); if (got.ask) { chooseBudget(got.ask); return; }
     if (JSON.stringify(st) !== before) { save.t = setTimeout(syncNow, 500); }          // changed while it was saving: go again
     else if (got.state && JSON.stringify(got.state) !== before) { st = got.state; if (st.paychecks.length || st.periods.length) C.replan(st, today); store.set(KEY, JSON.stringify(st)); if (!sheet) render(); else sheet.stale = true; }
+    else if (!sheet && !started()) render();
     if (tell === true) { closeSheet(); render(); toast('Saved to Google Drive.'); }
-  } catch (e) { if (e.message === 'signin') { if (!sheet) render(); } else if (e.message === 'newer') toast('The other phone has a newer version of this app. Close and reopen this one to update.'); else if (tell === true) toast(navigator.onLine ? 'Google Drive didn’t answer. It will try again.' : 'No signal. It will save when you’re back online.'); }
+  } catch (e) { if (!linked()?.at) tell = true; if (e.message === 'signin') { if (!sheet) render(); } else if (e.message === 'newer') toast('The other phone has a newer version of this app. Close and reopen this one to update.'); else if (tell === true) toast(navigator.onLine ? 'Google Drive didn’t answer. It will try again.' : 'No signal. It will save when you’re back online.'); }
   finally { syncing = false; }
 }
 /** First sign-in on a phone that already has a budget, when the account has one too. */
@@ -573,7 +581,7 @@ if ('serviceWorker' in navigator) {
   navigator.serviceWorker.addEventListener('controllerchange', () => { if (!had) return; updateReady = true; if (!sheet && !example) location.reload(); });
   navigator.serviceWorker.register('sw.js').catch(() => {});
 }
-load(); render(); syncNow();
+load(); render(); syncNow(); if (signInNote) toast(signInNote);
 // Google's permission lasts an hour. Renew it without asking when the app opens; an iPhone home-screen app can't do that smoothly, so there it's a tap.
 if (linked() && !syncReady() && navigator.onLine && !navigator.standalone && !sessionStorage.getItem('lb_quiet')) { sessionStorage.setItem('lb_quiet', '1'); connect(true); }
 window.addEventListener('online', () => syncNow());

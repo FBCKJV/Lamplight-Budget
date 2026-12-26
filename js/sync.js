@@ -17,11 +17,15 @@ export function connect(quiet) {
   if (quiet) q.set('prompt', 'none'); else if (!l) q.set('prompt', 'select_account'); if (l?.email) q.set('login_hint', l.email);
   location.assign('https://accounts.google.com/o/oauth2/v2/auth?' + q);
 }
+/** What to tell the person if they came back from Google without finishing. */
+export let signInNote = '';
 (function back() {
   const q = new URLSearchParams(location.hash.slice(1)); if (!CLIENT_ID || !q.has('state')) return;
   history.replaceState(history.state, '', location.pathname);                       // the key never stays in the address
   const want = sessionStorage.getItem('lb_state'); sessionStorage.removeItem('lb_state');
-  if (!want || q.get('state') !== want || !q.get('access_token')) return;
+  if (!want || q.get('state') !== want) return;
+  if (q.get('error') === 'access_denied' || (q.has('scope') && !q.get('scope').includes('drive.file'))) { signInNote = 'Google Drive wasn’t allowed, so the budget can’t be saved there. Sign in again and allow it, or just use this phone.'; return; }
+  if (!q.get('access_token')) return;
   set({ ...(get() || {}), token: q.get('access_token'), exp: Date.now() + Number(q.get('expires_in') || 3600) * 1000 });
 })();
 
