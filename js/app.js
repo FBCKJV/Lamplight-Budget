@@ -87,7 +87,7 @@ function render() {
 }
 function welcome() {
   const bad = store.get(KEY_BAD) ? '<p class="bad">The saved budget on this phone couldn’t be read. If you have a backup file, restore it below.</p>' : '';
-  return `<div class="hello"><img src="icons/icon-192.png" alt=""><h2>Know what’s left from every paycheck</h2><p class="muted">Plan your bills, spending, savings and debts one paycheck at a time. No account, no ads. Private to you.</p>${bad}</div>
+  return `<div class="hello"><img src="icons/icon-192.png" alt=""><h2>Know what’s left from every paycheck</h2><p class="muted">Plan your bills, spending, savings and debts one paycheck at a time. No ads, and private to you.</p>${bad}</div>
     ${startButtons()}<div class="group">Already have one?</div>${btn('lamplight', 'Bring in from Lamplight', 'ghost')}${btn('restore', 'Restore a backup file', 'ghost')}<div class="group">Just looking?</div>${btn('example', 'See an example', 'ghost')}`;
 }
 function startButtons() {

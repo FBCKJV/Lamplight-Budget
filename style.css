@@ -73,3 +73,4 @@ a{ color:inherit; } #print{ display:none; }
 .banner.stay{ position:sticky; top:max(.5rem,env(safe-area-inset-top)); z-index:4; } .how{ margin:.2rem 0 1rem; padding-left:1.4rem; } .how li{ margin:.45rem 0; } textarea.in{ resize:none; font-size:1rem; }
 .banner button{ min-width:3.6rem; text-align:center; }
 .under{ text-align:center; margin:.45rem 1rem 1rem; } a.btn{ text-decoration:none; }
+a.btn{ display:grid; place-items:center; }
