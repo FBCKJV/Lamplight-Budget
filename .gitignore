@@ -1,0 +1,4 @@
+# A real backup has someone's amounts in it. This repo is public.
+lamplight-budget-*.json
+node_modules/
+.DS_Store
