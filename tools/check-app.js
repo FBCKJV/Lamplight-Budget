@@ -47,6 +47,15 @@ function google() {
       if (f) return ok(f.body); return ok({ files }); }); } }; return g;
 }
 const drive = google(), all = [
+  ['tips: search works and every button lands where it says', async t => {
+    await t.open(); await t.act('settings'); await t.act('tips'); assert.equal(await t.p.locator('[data-act=tipgo]').count(), 5); await t.act('close'); await pays(t); await t.act('envstart'); await t.fill({ Groceries: '200', Gas: '80' }); await t.save();
+    await t.act('settings'); await t.act('tips'); await t.shot('tips'); const go = await t.p.$$eval('[data-act=tipgo]', x => x.map(b => b.dataset.id)); assert.ok(go.length > 18);
+    await t.p.fill('#tipfind', 'scan receipt'); assert.equal(await t.p.locator('.tip').count(), 1); await t.p.click('.tip summary'); await t.shot('tip'); await t.p.fill('#tipfind', 'zzz'); assert.match(await t.sheet(), /Nothing matches/); await t.p.press('#tipfind', 'Enter'); await t.act('close');
+    const heads = { paynew: 'Add pay', moneynew: 'Add money', billnew: 'Add a bill', spend: 'What did you spend', goalnew: 'Add a savings goal', settings: 'Settings' };
+    for (const id of [...new Set(go)]) { await t.act('settings'); await t.act('tips'); await t.p.evaluate(i => { document.querySelector(`[data-act=tipgo][data-id="${i}"]`).closest('details').open = true; }, id); await t.p.locator(`[data-act=tipgo][data-id="${id}"]`).first().click();
+      const [k, a] = id.split(':'); if (k === 'tab') { assert.equal((await t.p.locator('#title').innerText()).toLowerCase(), a); assert.equal(await t.p.locator('.sheet').count(), 0); } else if (a === 'spendview') assert.match(await t.text(), /Print or save/); else { assert.ok((await t.p.locator('.sheet h2').innerText()).includes(heads[a].split(' ')[0]), id); await t.act('close'); } }
+    await t.p.goBack(); await t.p.waitForFunction(() => document.querySelector('#title').textContent === 'Plan');
+  }],
   ['a new person: two paychecks, a bill, spending, and what’s left is right', async t => {
     await t.open(); await t.shot('welcome'); await pays(t); assert.equal(await t.big(), '$1,450');
     await bill(t, { name: 'Big one', amount: '1100', due: '2027-01-05' }); assert.match(await t.text(), /\$120 short[\s\S]*Keep \$120 of what’s left/); await t.act('go', '1'); await t.p.locator('.open').first().click(); await t.act('billdel'); await t.act('billdel'); await t.act('go', '-1');
@@ -181,7 +190,7 @@ const drive = google(), all = [
   ['the phone’s Back button closes a sheet, not the app', async t => { await pays(t); await t.act('billnew'); assert.equal(await t.p.locator('#toast.on').count(), 0); await t.p.goBack(); assert.equal(await t.p.locator('.sheet').count(), 0); assert.equal(await t.big(), '$1,450'); await t.act('settings'); assert.equal(await t.p.locator('.sheet').count(), 1); await t.p.keyboard.press('Escape'); assert.equal(await t.p.locator('.sheet').count(), 0); }],
   ['opens and works with no signal, and leaves other apps’ offline files alone', async t => {
     await t.open(); await t.p.evaluate(async () => { for (const k of ['fbckjv-bible-v65.02', 'ifb-hymns-downloads-v1', 'lamplight-budget-v0']) await caches.open(k); }); await t.p.evaluate(async () => { const r = await navigator.serviceWorker.ready; while (r.active.state !== 'activated' || !navigator.serviceWorker.controller) await new Promise(y => setTimeout(y, 50)); });
-    const k = await t.p.evaluate(() => caches.keys()); assert((await t.p.evaluate(async () => (await (await caches.open('lamplight-budget-v5')).keys()).length)) >= 14); assert(k.includes('fbckjv-bible-v65.02') && k.includes('ifb-hymns-downloads-v1')); t.server.closeAllConnections(); t.server.close(); await t.ctx.setOffline(true); await t.p.reload(); await t.act('example'); assert.match(await t.text(), /Groceries/); assert(await t.p.evaluate(() => document.fonts.check('16px Literata')));
+    const k = await t.p.evaluate(() => caches.keys()); assert((await t.p.evaluate(async () => (await (await caches.open('lamplight-budget-v6')).keys()).length)) >= 14); assert(k.includes('fbckjv-bible-v65.02') && k.includes('ifb-hymns-downloads-v1')); t.server.closeAllConnections(); t.server.close(); await t.ctx.setOffline(true); await t.p.reload(); await t.act('example'); assert.match(await t.text(), /Groceries/); assert(await t.p.evaluate(() => document.fonts.check('16px Literata')));
   }, { sw: true }],
   ...[['light', 390, 1], ['dark', 390, 1], ['light', 320, 1.35]].map(([scheme, width, zoom]) => [`every screen fits: ${scheme}, ${width} wide${zoom > 1 ? ', large text' : ''}`, async t => {
     const tag = `${scheme}-${width}`; await t.open(); await t.p.addStyleTag({ content: `html{font-size:${zoom * 100}%}` }).catch(() => {}); await t.p.evaluate(z => { document.documentElement.style.fontSize = z * 100 + '%'; }, zoom); await t.act('example'); assert.equal(await t.data(), null);

@@ -2,9 +2,10 @@
 import * as C from './core.js';
 import { CLIENT_ID } from './config.js';
 import * as S from './scan.js';
+import { TIPS } from './tips.js';
 import { inside, keyOf, ask } from './home.js';
 import { sync, connect, disconnect, linked, syncReady, signInNote, forgetBase, reunite } from './sync.js';
-const APP_VERSION = '1.4';
+const APP_VERSION = '1.5';
 const GOOGLE = !!CLIENT_ID;
 const [KEY, KEY_UNDO, KEY_BAD, KEY_STEPS, KEY_DAYS] = ['lb_budget_v1', 'lb_before_restore', 'lb_unreadable', 'lb_steps_hidden', 'lb_days'].map(keyOf);
 const $ = s => document.querySelector(s), m = C.money;
@@ -112,7 +113,7 @@ function steps() {
   if (example || store.get(KEY_STEPS)) return '';
   const s = [['paynew', st.paychecks.length, 'Add your pay', 'Regular checks, changing checks or gig work'], ['billnew', st.bills.length, 'Add your bills', 'Start with the ones due next'], ['envstart', st.envelopes.length, 'Set up spending', 'Groceries, eating out, fun, giving'], ['goalsgo', st.goals.length + st.debts.length, 'Add a savings goal or a debt', 'If you have one']];
   if (s.every(x => x[1])) return '';
-  return `${heading('Set up your budget')}<div class="card">${s.map(([a, ok, t, d], i) => `<button class="step${ok ? ' ok' : ''}" data-act="${a}"><i>${ok ? '✓' : i + 1}</i><span><b>${t}</b><small>${ok ? 'Added. Tap to add another' : d}</small></span></button>`).join('')}</div>${btn('hidesteps', 'Hide this list', 'ghost')}`;
+  return `${heading('Set up your budget')}<div class="card">${s.map(([a, ok, t, d], i) => `<button class="step${ok ? ' ok' : ''}" data-act="${a}"><i>${ok ? '✓' : i + 1}</i><span><b>${t}</b><small>${ok ? 'Added. Tap to add another' : d}</small></span></button>`).join('')}</div>${btn('tips', 'Tips and how-tos', 'ghost')}${btn('hidesteps', 'Hide this list', 'ghost')}`;
 }
 const PARTS = [['bills', 'Bills'], ['spending', 'Spending'], ['savings', 'Savings'], ['debt', 'Extra on debt']];
 function periodNav(per, k, last) {
@@ -321,6 +322,8 @@ const acts = {
   debtplan: () => openSheet({ title: 'Pay extra on debt', body: F.amt('extra', 'Extra from each paycheck', st.debtExtra, 'On top of the regular payments. Leave at 0 for none.') + F.pick('method', 'Which one first?', [['small', 'Smallest balance'], ['rate', 'Highest interest']], st.method, 'Smallest balance finishes one sooner. Highest interest usually costs less overall.'), save: 'Save',
     submit: v => { st.debtExtra = C.parseMoney(v.extra) === null ? 0 : need(v.extra, 'an amount', true); st.method = v.method; done('Saved.'); } }),
 
+  tips: () => { openSheet({ title: 'Tips and how-tos', body: '<input class="in" id="tipfind" type="search" placeholder="Search, like bill or receipt" aria-label="Search the tips"><div id="tiplist"></div>' }); tipList(); $('#tipfind').addEventListener('input', tipList); },
+  tipgo: (e, id) => { const [kind, a, b] = id.split(':'); closeSheet(); if (kind === 'tab') { tab = a; at = 0; if (a === 'spending') spendView = 'now'; render(); scrollTo(0, 0); } else { if (a === 'spendview') { tab = 'spending'; at = 0; render(); } acts[a]({ dataset: {} }, b); } },
   settings: () => openSheet({ title: 'Settings', body: settings() }),
   family: () => openSheet({ title: 'Share one budget', body: `<p>You both sign in with the <b>same</b> Google account. Use one you already share, or make a new one for the family:</p><ol class="how"><li>Tap <b>Make a family account</b> below. It opens Google’s own page.</li><li>Choose <b>For my personal use</b>, and pick an address like smithfamilyhome.</li><li>Add a phone number for recovery, so you can’t get locked out.</li><li>Come back here and sign in with it. Then do the same on the other phone.</li></ol><p class="muted small">Anyone who can sign in to that account can see the budget, so keep the password between you.</p><a class="btn ghost" href="https://accounts.google.com/signup" target="_blank" rel="noopener">Make a family account</a>${btn('google', 'Sign in with Google')}` }),
   backup, restore,
@@ -515,9 +518,16 @@ function debtForm(d) {
       done('Saved.');
     } });
 }
+function tipList() {
+  const words = $('#tipfind').value.trim().toLowerCase().split(/\s+/).filter(Boolean), can = g => g && (example || started() || g === 'act:paynew' || g === 'act:settings');
+  $('#tiplist').innerHTML = TIPS.map(([name, list]) => {
+    const rows = list.filter(t => !(inside && t.out) && words.every(w => `${t.q} ${t.a.join(' ')}`.toLowerCase().includes(w)));
+    return rows.length ? heading(name) + `<div class="card">${rows.map(t => `<details class="tip"><summary>${esc(t.q)}</summary><ol class="how">${t.a.map(x => `<li>${esc(x)}</li>`).join('')}</ol>${can(t.go) ? btn('tipgo', 'Take me there', '', t.go) : ''}</details>`).join('')}</div>` : '';
+  }).join('') || '<p class="muted">Nothing matches. Try one word, like bill.</p>';
+}
 function settings() {
   const how = p => ({ weekly: 'Every ' + DAYS[p.dow], gig: 'No set payday', biweekly: 'Every other ' + (p.next ? DAYS[C.dowOf(p.next)] : 'week'), twice: 'Twice a month', monthly: 'Once a month' })[p.freq] + (p.varies ? ' · changes' : '');
-  return `${heading('Pay')}${st.paychecks.length ? `<div class="card">${st.paychecks.map(p => `<button class="row" data-act="pay" data-id="${p.id}"><span><b>${esc(p.name)}</b><small>${how(p)}</small></span><span class="num">${m(p.amount)}</span></button>`).join('')}</div>` : ''}${btn('paynew', 'Add pay', 'ghost')}
+  return `${btn('tips', 'Tips and how-tos')}${heading('Pay')}${st.paychecks.length ? `<div class="card">${st.paychecks.map(p => `<button class="row" data-act="pay" data-id="${p.id}"><span><b>${esc(p.name)}</b><small>${how(p)}</small></span><span class="num">${m(p.amount)}</span></button>`).join('')}</div>` : ''}${btn('paynew', 'Add pay', 'ghost')}
     ${GOOGLE && !example ? googleCard() : ''}${heading('Backup file')}<p class="muted small">${linked() ? 'An extra copy you keep yourself.' : 'Your budget is only on this phone.'} A backup file lets you get it back if the phone is lost, or move it to a new one. Keep the file private; it has your amounts in it.${st.lastBackup ? ` Last backup: ${md(st.lastBackup)}.` : ''}</p>${example ? '' : btn('backup', 'Save a backup file', 'ghost')}${btn('restore', 'Restore from a backup', 'ghost')}${btn('lamplight', 'Bring in from Lamplight', 'ghost')}${store.get(KEY_UNDO) ? btn('unrestore', 'Undo the last restore', 'ghost') : ''}
     ${heading('About')}<p class="muted small">Lamplight Budget ${APP_VERSION}. No ads or tracking, and it doesn’t connect to your bank. Your budget goes nowhere except your own Google Drive, and only if you sign in. <a href="privacy.html">Privacy</a></p><p class="muted small">To put it on your home screen: on iPhone, tap Share, then Add to Home Screen. On Android, open the browser menu, then Add to Home screen.</p>${days().length ? btn('days', 'Go back to an earlier day', 'ghost') : ''}${inside ? '' : sureBtn('erase', 'Erase everything', '')}`;
 }
