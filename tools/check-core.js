@@ -62,6 +62,12 @@ check('paying a bill adds the next one once; undoing takes it back', () => {
   C.unpayBill(s, 'a'); assert.equal(s.bills.length, 1); C.payBill(s, 'a', '2026-01-05'); assert.equal(s.bills.length, 2);
   s.bills[1].edited = true; C.unpayBill(s, 'a'); assert.equal(s.bills.length, 2); C.payBill(s, 'a', '2026-01-06'); assert.equal(s.bills.length, 2);
 });
+check('repeat turned on after it was paid still adds the next one', () => {
+  const s = make('2026-01-05', { bills: [bill({ id: 'a', every: '' })] }); C.payBill(s, 'a', '2026-01-10'); assert.equal(s.bills.length, 1);
+  C.repeatPaid(s, 'a', 'm1', true, '2026-03-02'); assert.deepEqual(s.bills.map(b => [b.due, b.paid, b.amount]), [['2026-01-10', true, 5000], ['2026-03-10', false, null]]);
+  C.repeatPaid(s, 'a', 'm1', true, '2026-03-02'); assert.equal(s.bills.length, 2); C.clean(s, '2026-03-02');
+  C.payBill(s, s.bills[1].id, '2026-03-09', 6100); assert.deepEqual([s.bills[2].due, s.bills[2].amount], ['2026-04-10', null]);
+});
 check('a bill that varies: asks the amount, and next month is blank again', () => {
   const s = make('2026-01-05', { bills: [bill({ id: 'a', amount: null, varies: true })] });
   assert.throws(() => C.payBill(s, 'a', '2026-01-05'), /amount/); assert(!s.bills[0].paid);

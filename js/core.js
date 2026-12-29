@@ -186,10 +186,21 @@ export function payBill(st, id, today, amount) {
     const bal = balance(st, debt), rate = debt.rate / 100 * (b.every ? cadenceDays(b.every) : 0) / 365;
     st.dlog.push({ id: tie(b.id, 'p', b.due), debt: debt.id, date: today, amount: b.amount, interest: Math.round(Math.max(0, bal) * rate), bill: b.id });
   }
-  const due = b.every && nextDue(b.due, b.every, b.day), next = due && tie(b.id, 'n', due);
-  if (due && !st.bills.some(x => x.from === b.id || x.id === next || (x.name === b.name && x.due === due)) && !(debt && balance(st, debt) <= 0))
-    st.bills.push({ ...b, id: next, due, payOn: '', paid: false, paidOn: '', amount: b.varies ? null : b.amount, from: b.id, edited: false });
+  if (b.every) addNext(st, b, nextDue(b.due, b.every, b.day));
   return b;
+}
+function addNext(st, b, due) {
+  const next = tie(b.id, 'n', due), debt = b.debt && st.debts.find(d => d.id === b.debt);
+  if (!st.bills.some(x => x.from === b.id || x.id === next || (x.name === b.name && x.due === due)) && !(debt && balance(st, debt) <= 0))
+    st.bills.push({ ...b, id: next, due, payOn: '', paid: false, paidOn: '', amount: b.varies ? null : b.amount, from: b.id, edited: false });
+}
+export const newerBill = (st, b) => st.bills.find(x => x.name.toLowerCase() === b.name.toLowerCase() && x.due > b.due);
+/** Repeat turned on after a bill was paid: adds the first one due from today on. */
+export function repeatPaid(st, id, every, varies, today) {
+  const b = st.bills.find(x => x.id === id); if (!b || !b.paid || newerBill(st, b)) return;
+  b.every = every; b.varies = varies; b.edited = true; if (!every) return;
+  let due = nextDue(b.due, every, b.day); while (due < today) due = nextDue(due, every, b.day);
+  addNext(st, b, due);
 }
 export function unpayBill(st, id) {
   const b = st.bills.find(x => x.id === id); if (!b) return;

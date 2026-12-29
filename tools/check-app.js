@@ -64,6 +64,11 @@ const drive = google(), all = [
     await t.act('spend'); await t.shot('spend'); await t.fill({ amount: '87.42' }); await t.save(); assert.match(await t.text(), /\$112\.58 left/); assert.equal(await t.big(), '$1,107.82');
     await t.p.reload(); assert.equal(await t.big(), '$1,107.82'); await t.act('go', '1'); assert.match(await t.text(), /Next paycheck[\s\S]*Pay from Mom/);
   }],
+  ['bills: one that was already paid can be made to repeat', async t => {
+    await pays(t); await bill(t, { name: 'Water', amount: '40', due: '2026-12-30', every: '' }); const id = (await t.data()).bills[0].id; await t.act('tickbill', id); assert.equal((await t.data()).bills.length, 1);
+    await t.act('bill', id); assert.match(await t.sheet(), /isn’t a next one yet/); await t.shot('repeat-paid'); await t.fill({ every: 'm1' }); await t.save(); const d = await t.data(); assert.deepEqual(d.bills.map(b => [b.due, b.paid, b.every]), [['2026-12-30', true, 'm1'], ['2027-01-30', false, 'm1']]);
+    await t.act('bill', id); assert.doesNotMatch(await t.sheet(), /isn’t a next one yet/);
+  }],
   ['bills: tick, untick, move to a later check, late warning, delete', async t => {
     await pays(t); await bill(t, { name: 'Rent', amount: '900', due: '2026-12-30' }); let id = (await t.data()).bills[0].id;
     await t.act('tickbill', id); let d = await t.data(); assert.equal(d.bills.length, 2); assert.equal(d.bills[1].due, '2027-01-30'); assert.equal(await t.big(), '$550');
@@ -190,7 +195,7 @@ const drive = google(), all = [
   ['the phone’s Back button closes a sheet, not the app', async t => { await pays(t); await t.act('billnew'); assert.equal(await t.p.locator('#toast.on').count(), 0); await t.p.goBack(); assert.equal(await t.p.locator('.sheet').count(), 0); assert.equal(await t.big(), '$1,450'); await t.act('settings'); assert.equal(await t.p.locator('.sheet').count(), 1); await t.p.keyboard.press('Escape'); assert.equal(await t.p.locator('.sheet').count(), 0); }],
   ['opens and works with no signal, and leaves other apps’ offline files alone', async t => {
     await t.open(); await t.p.evaluate(async () => { for (const k of ['fbckjv-bible-v65.02', 'ifb-hymns-downloads-v1', 'lamplight-budget-v0']) await caches.open(k); }); await t.p.evaluate(async () => { const r = await navigator.serviceWorker.ready; while (r.active.state !== 'activated' || !navigator.serviceWorker.controller) await new Promise(y => setTimeout(y, 50)); });
-    const k = await t.p.evaluate(() => caches.keys()); assert((await t.p.evaluate(async () => (await (await caches.open('lamplight-budget-v6')).keys()).length)) >= 14); assert(k.includes('fbckjv-bible-v65.02') && k.includes('ifb-hymns-downloads-v1')); t.server.closeAllConnections(); t.server.close(); await t.ctx.setOffline(true); await t.p.reload(); await t.act('example'); assert.match(await t.text(), /Groceries/); assert(await t.p.evaluate(() => document.fonts.check('16px Literata')));
+    const k = await t.p.evaluate(() => caches.keys()); assert((await t.p.evaluate(async () => (await (await caches.open('lamplight-budget-v7')).keys()).length)) >= 14); assert(k.includes('fbckjv-bible-v65.02') && k.includes('ifb-hymns-downloads-v1')); t.server.closeAllConnections(); t.server.close(); await t.ctx.setOffline(true); await t.p.reload(); await t.act('example'); assert.match(await t.text(), /Groceries/); assert(await t.p.evaluate(() => document.fonts.check('16px Literata')));
   }, { sw: true }],
   ...[['light', 390, 1], ['dark', 390, 1], ['light', 320, 1.35]].map(([scheme, width, zoom]) => [`every screen fits: ${scheme}, ${width} wide${zoom > 1 ? ', large text' : ''}`, async t => {
     const tag = `${scheme}-${width}`; await t.open(); await t.p.addStyleTag({ content: `html{font-size:${zoom * 100}%}` }).catch(() => {}); await t.p.evaluate(z => { document.documentElement.style.fontSize = z * 100 + '%'; }, zoom); await t.act('example'); assert.equal(await t.data(), null);

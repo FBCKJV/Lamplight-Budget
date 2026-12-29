@@ -8,7 +8,7 @@ export const TIPS = [
     { q: 'Add a side job, gift or refund', a: ['On Plan, tap Add money and type in what came in.'], go: 'act:moneynew' }
   ]],
   ['Bills', [
-    { q: 'Add a bill', a: ['Tap Add a bill. Put in the name, amount and due date.', 'Pick how often it comes. The next one shows up by itself when you tick this one off.', 'Don’t know the amount yet? Leave it empty.'], go: 'act:billnew' },
+    { q: 'Add a bill', a: ['Tap Add a bill. Put in the name, amount and due date.', 'Pick how often it comes. The next one shows up by itself when you tick this one off.', 'Don’t know the amount yet? Leave it empty.', 'Already paid one that should repeat? Tap it, pick how often, and tap Save.'], go: 'act:billnew' },
     { q: 'Mark a bill paid', a: ['Tap the circle beside it on Plan or Bills.', 'Ticked it by mistake? Tap the circle again. It’s under Bills, then Paid.'], go: 'tab:bills' },
     { q: 'Pay a bill from a different check', a: ['Tap the bill. Under Pay it from which check?, pick another one.', 'It warns you if that’s after the bill is late.'], go: 'tab:bills' },
     { q: 'Split a big bill between two checks', a: ['Add it as two bills, like Rent 1 and Rent 2, with half the amount on each.', 'On each one, pick the check it comes from.'], go: 'act:billnew' },

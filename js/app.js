@@ -5,7 +5,7 @@ import * as S from './scan.js';
 import { TIPS } from './tips.js';
 import { inside, keyOf, ask } from './home.js';
 import { sync, connect, disconnect, linked, syncReady, signInNote, forgetBase, reunite } from './sync.js';
-const APP_VERSION = '1.5';
+const APP_VERSION = '1.6';
 const GOOGLE = !!CLIENT_ID;
 const [KEY, KEY_UNDO, KEY_BAD, KEY_STEPS, KEY_DAYS] = ['lb_budget_v1', 'lb_before_restore', 'lb_unreadable', 'lb_steps_hidden', 'lb_days'].map(keyOf);
 const $ = s => document.querySelector(s), m = C.money;
@@ -434,21 +434,23 @@ function printSheet(r) {
   print();
 }
 function billForm(b) {
-  if (b?.paid) return openSheet({ title: esc(b.name), body: `<p>${m(b.amount || 0)}, paid ${day(b.paidOn)}. It was due ${day(b.due)}.</p>${b.note ? `<p class="muted">${esc(b.note)}</p>` : ''}`, after: btn('billunpay', 'It isn’t paid', 'ghost', b.id) + sureBtn('billdel', 'Delete from history', b.id) });
-  const f = b || { name: '', amount: null, due: '', payOn: '', grace: 0, every: 'm1', varies: false, autopay: false, note: '' }, odd = !EVERY.some(x => x[0] === f.every);
+  const often = f => { const odd = !EVERY.some(x => x[0] === f.every); return F.pick('every', 'How often?', [...EVERY, ['other', 'Other']], odd ? 'other' : f.every) + F.when('every=other', `<div class="two">${F.num('n', 'Every', odd ? f.every.slice(1) : 2)}${F.pick('unit', 'Of these', [['w', 'Weeks'], ['m', 'Months']], odd ? f.every[0] : 'm')}</div>`); };
+  const everyOf = v => { const n = Number(v.n); if (v.every === 'other' && !(Number.isInteger(n) && n >= 1 && n <= 52)) throw new Error('Use a number from 1 to 52 for how often.'); return v.every === 'other' ? v.unit + n : v.every; };
+  const last = b?.paid && !C.newerBill(st, b);          // the newest one, and nothing after it: it can still be made to repeat
+  if (b?.paid) return openSheet({ title: esc(b.name), ...(last && { save: 'Save', submit: v => { C.repeatPaid(st, b.id, everyOf(v), !!v.varies, today); const next = C.newerBill(st, b); done(next ? `Next one is due ${md(next.due)}.` : 'Saved.'); } }), body: `<p>${m(b.amount || 0)}, paid ${day(b.paidOn)}. It was due ${day(b.due)}.</p>${b.note ? `<p class="muted">${esc(b.note)}</p>` : ''}` + (last ? '<p>There isn’t a next one yet. Pick how often it comes and tap Save to add it.</p>' + often(b) + F.sw('varies', 'Changes each time', 'Asks for the amount every time', b.varies) : ''), after: btn('billunpay', 'It isn’t paid', 'ghost', b.id) + sureBtn('billdel', 'Delete from history', b.id) });
+  const f = b || { name: '', amount: null, due: '', payOn: '', grace: 0, every: 'm1', varies: false, autopay: false, note: '' };
   const per = C.periodsAhead(st.periods.length ? st : (C.rollForward(st, today), st), 7).map(p => p.start);
   if (f.payOn && !per.includes(f.payOn)) per.unshift(f.payOn);
   openSheet({ title: b ? 'Edit bill' : 'Add a bill', save: 'Save', focus: b ? '' : 'name', after: b ? sureBtn('billdel', 'Delete this bill', b.id) : '',
     body: (b ? '' : SCAN('bill')) + F.txt('name', 'What’s it for?', f.name, '', 'Electric') + F.amt('amount', 'Amount', f.amount, 'Leave empty if you don’t know yet.') + F.sw('varies', 'Changes each time', 'Asks for the amount every time', f.varies) + F.date('due', 'Due date', f.due)
-      + F.pick('every', 'How often?', [...EVERY, ['other', 'Other']], odd ? 'other' : f.every) + F.when('every=other', `<div class="two">${F.num('n', 'Every', odd ? f.every.slice(1) : 2)}${F.pick('unit', 'Of these', [['w', 'Weeks'], ['m', 'Months']], odd ? f.every[0] : 'm')}</div>`)
+      + often(f)
       + F.pick('payOn', 'Pay it from which check?', [['', 'The one before it’s due'], ...per.map(d => [d, md(d)])], f.payOn, '<span id="paywarn"></span>') + F.num('grace', 'Days late it can be with no fee', f.grace, '0 if there’s no grace period.')
       + F.sw('autopay', 'Paid automatically', 'Still tick it once it comes out', f.autopay) + F.txt('note', 'Note', f.note, '', 'Account number ending, website'),
     live: v => { const g = Math.min(60, parseInt(v.grace, 10) || 0); $('#paywarn').innerHTML = v.payOn && C.isDate(v.due) && v.payOn > C.addDays(v.due, g) ? '<span class="bad">That’s after the bill is late.</span>' : ''; },
     submit: v => {
-      const n = Number(v.n), g = v.grace.trim() === '' ? 0 : Number(v.grace);
-      if (v.every === 'other' && !(Number.isInteger(n) && n >= 1 && n <= 52)) throw new Error('Use a number from 1 to 52 for how often.');
+      const every = everyOf(v), g = v.grace.trim() === '' ? 0 : Number(v.grace);
       if (!Number.isInteger(g) || g < 0 || g > 60) throw new Error('Days late can be 0 to 60.');
-      const due = needDate(v.due, 'the due date'), val = { name: needName(v.name), amount: C.parseMoney(v.amount) === null ? null : need(v.amount, 'the amount'), due, day: b && b.due === due ? b.day : +due.slice(8), every: v.every === 'other' ? v.unit + n : v.every, payOn: v.payOn, grace: g, varies: !!v.varies, autopay: !!v.autopay, note: v.note.trim() };
+      const due = needDate(v.due, 'the due date'), val = { name: needName(v.name), amount: C.parseMoney(v.amount) === null ? null : need(v.amount, 'the amount'), due, day: b && b.due === due ? b.day : +due.slice(8), every, payOn: v.payOn, grace: g, varies: !!v.varies, autopay: !!v.autopay, note: v.note.trim() };
       if (b) put('bills', b, { ...val, edited: true }); else put('bills', null, { ...val, paid: false, paidOn: '', debt: '', from: '', edited: false });
       done('Bill saved.');
     } });
